@@ -1,5 +1,7 @@
 'use strict';
 
+const { t } = require('../../shared/i18n');
+
 /**
  * ask_user: the agent asks the user a question, usually with options to pick from.
  * It always waits for the user, whatever the permission mode (even "bypass"):
@@ -11,8 +13,8 @@ function cleanOptions(raw) {
   const out = [];
   for (const o of raw) {
     const text = typeof o === 'string' ? o : o && typeof o === 'object' ? o.label || o.text || o.value || '' : String(o ?? '');
-    const t = String(text).replace(/\s+/g, ' ').trim().slice(0, 200);
-    if (t && !out.includes(t)) out.push(t);
+    const s = String(text).replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (s && !out.includes(s)) out.push(s);
     if (out.length >= 8) break;
   }
   return out;
@@ -21,7 +23,9 @@ function cleanOptions(raw) {
 const askUser = {
   name: 'ask_user',
   kind: 'question',
-  label: 'Pertanyaan',
+  get label() {
+    return t('Pertanyaan');
+  },
   description:
     'Ask the user a question and wait for the answer. Use it when you need a decision or information only the user has, ' +
     'for example choosing between approaches, files or settings: give 2-6 short options. The user can also type their own answer. ' +
@@ -39,8 +43,8 @@ const askUser = {
   summarize: (a) => String(a.question || ''),
   async execute(args, ctx) {
     const question = String(args.question || '').trim();
-    if (!question) throw new Error('Parameter "question" wajib diisi.');
-    if (typeof ctx.askUser !== 'function') throw new Error('Tidak ada pengguna yang bisa menjawab.');
+    if (!question) throw new Error(t('Parameter "{name}" wajib diisi.', { name: 'question' }));
+    if (typeof ctx.askUser !== 'function') throw new Error(t('Tidak ada pengguna yang bisa menjawab.'));
     const options = cleanOptions(args.options);
     const multiple = !!args.multiple && options.length > 1;
     const res = (await ctx.askUser({ question, options, multiple })) || {};

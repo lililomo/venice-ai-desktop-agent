@@ -1,6 +1,7 @@
 'use strict';
 
 const { parseBalanceResponse, parseBalanceHeaders } = require('./balance');
+const { t } = require('../shared/i18n');
 
 const DEFAULT_BASE_URL = 'https://api.venice.ai/api/v1';
 
@@ -13,19 +14,23 @@ class VeniceError extends Error {
   }
 }
 
-const STATUS_HINTS = {
-  400: 'Permintaan ditolak (400)',
-  401: 'API key salah, atau model ini khusus pengguna Pro (401)',
-  402: 'Saldo/kredit API Venice tidak cukup (402)',
-  403: 'Akses ditolak, cek pembatasan IP API key (403)',
-  404: 'Alamat API atau model tidak ditemukan (404)',
-  415: 'Format permintaan tidak didukung (415)',
-  429: 'Terlalu banyak permintaan / rate limit (429)',
-  500: 'Server Venice gagal memproses (500)',
-  502: 'Gateway Venice bermasalah (502)',
-  503: 'Model sedang penuh, coba lagi atau ganti model (503)',
-  504: 'Waktu habis di server Venice (504)',
-};
+/** Readable text for an HTTP status, in the current language (built at call time). */
+function statusHint(status) {
+  const hints = {
+    400: t('Permintaan ditolak (400)'),
+    401: t('API key salah, atau model ini khusus pengguna Pro (401)'),
+    402: t('Saldo/kredit API Venice tidak cukup (402)'),
+    403: t('Akses ditolak, cek pembatasan IP API key (403)'),
+    404: t('Alamat API atau model tidak ditemukan (404)'),
+    415: t('Format permintaan tidak didukung (415)'),
+    429: t('Terlalu banyak permintaan / rate limit (429)'),
+    500: t('Server Venice gagal memproses (500)'),
+    502: t('Gateway Venice bermasalah (502)'),
+    503: t('Model sedang penuh, coba lagi atau ganti model (503)'),
+    504: t('Waktu habis di server Venice (504)'),
+  };
+  return Object.prototype.hasOwnProperty.call(hints, status) ? hints[status] : '';
+}
 
 function errorFromResponse(status, bodyText) {
   let detail = '';
@@ -38,18 +43,19 @@ function errorFromResponse(status, bodyText) {
   } catch {
     detail = (bodyText || '').slice(0, 600);
   }
-  const hint = STATUS_HINTS[status] || `HTTP ${status}`;
+  const hint = statusHint(status) || `HTTP ${status}`;
   return new VeniceError(detail ? `${hint}: ${detail}` : hint, status, bodyText);
 }
 
-const NET_HINTS = [
-  [/ECONNRESET|ERR_CONNECTION_RESET|other side closed|UND_ERR_SOCKET|socket hang up|ERR_CONNECTION_CLOSED|ERR_EMPTY_RESPONSE/i, 'koneksi diputus di tengah jalan'],
-  [/ETIMEDOUT|CONNECT_TIMEOUT|ERR_TIMED_OUT|ERR_CONNECTION_TIMED_OUT|HEADERS_TIMEOUT|BODY_TIMEOUT/i, 'waktu tunggu koneksi habis'],
-  [/ENOTFOUND|EAI_AGAIN|ERR_NAME_NOT_RESOLVED|ERR_NAME_RESOLUTION_FAILED/i, 'alamat server tidak ditemukan (DNS)'],
-  [/ECONNREFUSED|ERR_CONNECTION_REFUSED/i, 'koneksi ditolak'],
-  [/ENETUNREACH|EHOSTUNREACH|ERR_INTERNET_DISCONNECTED|ERR_NETWORK_CHANGED|ERR_ADDRESS_UNREACHABLE/i, 'jaringan tidak terjangkau'],
-  [/CERT|SSL|TLS|ERR_SSL/i, 'masalah sertifikat/TLS'],
-  [/ERR_PROXY|ERR_TUNNEL/i, 'masalah proxy'],
+/** [pattern, readable cause] pairs for low-level network errors (text built at call time). */
+const netHints = () => [
+  [/ECONNRESET|ERR_CONNECTION_RESET|other side closed|UND_ERR_SOCKET|socket hang up|ERR_CONNECTION_CLOSED|ERR_EMPTY_RESPONSE/i, t('koneksi diputus di tengah jalan')],
+  [/ETIMEDOUT|CONNECT_TIMEOUT|ERR_TIMED_OUT|ERR_CONNECTION_TIMED_OUT|HEADERS_TIMEOUT|BODY_TIMEOUT/i, t('waktu tunggu koneksi habis')],
+  [/ENOTFOUND|EAI_AGAIN|ERR_NAME_NOT_RESOLVED|ERR_NAME_RESOLUTION_FAILED/i, t('alamat server tidak ditemukan (DNS)')],
+  [/ECONNREFUSED|ERR_CONNECTION_REFUSED/i, t('koneksi ditolak')],
+  [/ENETUNREACH|EHOSTUNREACH|ERR_INTERNET_DISCONNECTED|ERR_NETWORK_CHANGED|ERR_ADDRESS_UNREACHABLE/i, t('jaringan tidak terjangkau')],
+  [/CERT|SSL|TLS|ERR_SSL/i, t('masalah sertifikat/TLS')],
+  [/ERR_PROXY|ERR_TUNNEL/i, t('masalah proxy')],
 ];
 
 /** The chain of causes behind a failed fetch, e.g. "fetch failed <- ECONNRESET: read ECONNRESET". */
@@ -67,9 +73,9 @@ function describeCause(err) {
 /** Turns a low-level fetch failure into a VeniceError that says what went wrong. */
 function networkError(err) {
   const detail = describeCause(err);
-  const hint = (NET_HINTS.find(([re]) => re.test(detail)) || [null, 'koneksi gagal'])[1];
+  const hint = (netHints().find(([re]) => re.test(detail)) || [null, t('koneksi gagal')])[1];
   const code = (detail.match(/\b(ERR_[A-Z_]+|UND_ERR_[A-Z_]+|E[A-Z]{3,})\b/) || [])[1] || '';
-  const e = new VeniceError(`Koneksi ke Venice gagal: ${hint}${code ? ` (${code})` : ''}`, 0, detail);
+  const e = new VeniceError(`${t('Koneksi ke Venice gagal: {hint}', { hint })}${code ? ` (${code})` : ''}`, 0, detail);
   e.network = true;
   e.detail = detail;
   return e;
@@ -157,7 +163,7 @@ class VeniceClient {
     } catch {
       /* handled below */
     }
-    if (!parsed) throw new VeniceError('Respons saldo tidak dapat dibaca.', res.status, text);
+    if (!parsed) throw new VeniceError(t('Respons saldo tidak dapat dibaca.'), res.status, text);
     return parsed;
   }
 
@@ -175,7 +181,7 @@ class VeniceClient {
     try {
       json = JSON.parse(text);
     } catch {
-      throw new VeniceError('Respons daftar model bukan JSON yang valid.', res.status, text);
+      throw new VeniceError(t('Respons daftar model bukan JSON yang valid.'), res.status, text);
     }
     const list = (json.data || [])
       .filter((m) => !m.type || m.type === 'text')
@@ -207,7 +213,7 @@ class VeniceClient {
       try {
         json = JSON.parse(text);
       } catch {
-        throw new VeniceError('Respons tidak dapat dibaca.', res.status, text);
+        throw new VeniceError(t('Respons tidak dapat dibaca.'), res.status, text);
       }
       yield { __full: json };
       return;
@@ -247,7 +253,7 @@ class VeniceClient {
           }
           if (parsed.error) {
             const msg = typeof parsed.error === 'string' ? parsed.error : parsed.error.message || JSON.stringify(parsed.error);
-            throw new VeniceError(`Error dari Venice saat streaming: ${msg}`, 0, data);
+            throw new VeniceError(t('Error dari Venice saat streaming: {error}', { error: msg }), 0, data);
           }
           yield parsed;
         }

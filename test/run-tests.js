@@ -17,6 +17,7 @@ const { BalanceTracker, isAdminKeyError, parseBalanceResponse } = require('../sr
 const { runAgent, prepareMessages } = require('../src/core/agent');
 const { BrowserManager } = require('../src/core/tools/browser');
 const { createMockServer } = require('./mock-venice');
+const i18n = require('../src/shared/i18n');
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
@@ -94,6 +95,54 @@ test('permissions follow the mode', () => {
   assert.strictEqual(normalizeMode('auto-all'), 'auto');
   assert.strictEqual(normalizeMode(undefined), 'manual');
   assert.strictEqual(act(run, { command: 'npm test' }, { mode: 'auto-all' }), 'allow');
+});
+
+/* ---------- language ---------- */
+
+test('every t() key has an English translation', () => {
+  const root = path.join(__dirname, '..', 'src');
+  const files = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith('.js')) files.push(p);
+    }
+  };
+  for (const d of ['core', 'main', 'renderer', 'shared']) if (fs.existsSync(path.join(root, d))) walk(path.join(root, d));
+  const missing = [];
+  let count = 0;
+  for (const f of files) {
+    const src = fs.readFileSync(f, 'utf8');
+    for (const m of src.matchAll(/\bt\(\s*'((?:[^'\\]|\\.)*)'/g)) {
+      const key = m[1].replace(/\\'/g, "'");
+      count++;
+      if (!Object.prototype.hasOwnProperty.call(i18n.DICTS.en, key)) missing.push(`${path.relative(root, f)}: ${key}`);
+    }
+  }
+  assert.ok(count > 100, `only ${count} t() calls found`);
+  assert.deepStrictEqual(missing, [], `missing English for ${missing.length} key(s):\n${missing.join('\n')}`);
+});
+
+test('setLang switches core messages between Indonesian and English', async () => {
+  const edit = getTool('write_file');
+  const opts = { workdir: tmp, alwaysAllow: [], mode: 'manual' };
+  try {
+    assert.strictEqual(decide(edit, { path: 'x' }, opts).reason, 'Mengubah file.');
+    assert.strictEqual(edit.label, 'Tulis file');
+    i18n.setLang('en');
+    const d = decide(edit, { path: 'x' }, opts);
+    assert.strictEqual(d.reason, 'Edit a file.');
+    assert.strictEqual(d.alwaysLabel, 'Allow all file edits this session');
+    assert.strictEqual(edit.label, 'Write file');
+    await assert.rejects(getTool('read_file').execute({ path: 'tidak-ada.txt' }, ctx()), /^Error: Not found: tidak-ada\.txt$/);
+    assert.ok(networkError(Object.assign(new Error('x'), { code: 'ECONNREFUSED' })).message.startsWith('Connection to Venice failed: connection refused'));
+    i18n.setLang('id');
+    assert.strictEqual(decide(edit, { path: 'x' }, opts).reason, 'Mengubah file.');
+    await assert.rejects(getTool('read_file').execute({ path: 'tidak-ada.txt' }, ctx()), /^Error: Tidak ditemukan: tidak-ada\.txt$/);
+  } finally {
+    i18n.setLang('id');
+  }
 });
 
 test('htmlToText extracts readable text', () => {

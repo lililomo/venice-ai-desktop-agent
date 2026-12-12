@@ -1,6 +1,7 @@
 'use strict';
 
 const { truncateEnd } = require('../util');
+const { t } = require('../../shared/i18n');
 
 const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', copy: '©', reg: '®', hellip: '…', mdash: '—', ndash: '–', laquo: '«', raquo: '»' };
 
@@ -42,7 +43,9 @@ function htmlToText(html) {
 const webFetch = {
   name: 'web_fetch',
   kind: 'network',
-  label: 'Ambil halaman web',
+  get label() {
+    return t('Ambil halaman web');
+  },
   description:
     'Download a web page (or JSON/text URL) and return its readable text. Faster than the browser for simply reading a page. ' +
     'Does not run JavaScript; use browser_navigate for pages that need it.',
@@ -57,7 +60,7 @@ const webFetch = {
   summarize: (a) => String(a.url || ''),
   async execute(args, ctx) {
     let url = String(args.url || '').trim();
-    if (!url) throw new Error('Parameter "url" wajib diisi.');
+    if (!url) throw new Error(t('Parameter "{name}" wajib diisi.', { name: 'url' }));
     if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
     const max = Math.min(Math.max(Number(args.max_chars) || 20000, 1000), 100000);
     const signal = ctx.signal ? AbortSignal.any([ctx.signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000);
@@ -72,12 +75,12 @@ const webFetch = {
     const type = res.headers.get('content-type') || '';
     const head = `URL: ${res.url}\nStatus: ${res.status} ${res.statusText}\nContent-Type: ${type}\n`;
     if (!/text|json|xml|javascript/i.test(type) && type) {
-      return { ok: res.ok, output: `${head}\nTipe konten ini tidak bisa ditampilkan sebagai teks.` };
+      return { ok: res.ok, output: `${head}\n${t('Tipe konten ini tidak bisa ditampilkan sebagai teks.')}` };
     }
     const body = await res.text();
     if (/html/i.test(type) || /^\s*<(!doctype|html)/i.test(body)) {
       const { title, text } = htmlToText(body);
-      return { ok: res.ok, output: `${head}${title ? `Judul: ${title}\n` : ''}\n${truncateEnd(text, max)}` };
+      return { ok: res.ok, output: `${head}${title ? `${t('Judul: {title}', { title })}\n` : ''}\n${truncateEnd(text, max)}` };
     }
     return { ok: res.ok, output: `${head}\n${truncateEnd(body, max)}` };
   },

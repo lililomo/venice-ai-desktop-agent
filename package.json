@@ -1,7 +1,7 @@
 {
   "name": "venice-agent",
   "productName": "Venice Agent",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Desktop AI agent for Windows powered by the Venice.ai API: runs commands, edits files and drives a browser, with uncensored models such as DeepSeek V4.1 Flash Uncensored",
   "main": "src/main/main.js",
   "private": true,

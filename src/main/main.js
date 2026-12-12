@@ -10,6 +10,8 @@ const { MODES } = require('../core/permissions');
 const { runAgent } = require('../core/agent');
 const { ProcessManager } = require('../core/tools/shell');
 const { BrowserManager } = require('../core/tools/browser');
+const i18n = require('../shared/i18n');
+const { t } = i18n;
 
 if (process.env.VENICE_AGENT_DATA_DIR) app.setPath('userData', process.env.VENICE_AGENT_DATA_DIR);
 
@@ -135,12 +137,12 @@ function sessionForWindow(s) {
 
 async function startRun(sessionId, text) {
   const session = store.getSession(sessionId);
-  if (!session) return { ok: false, error: 'Sesi tidak ditemukan.' };
-  if (runs.has(sessionId)) return { ok: false, error: 'Agen masih bekerja di sesi ini.' };
+  if (!session) return { ok: false, error: t('Sesi tidak ditemukan.') };
+  if (runs.has(sessionId)) return { ok: false, error: t('Agen masih bekerja di sesi ini.') };
   const settings = syncBalanceKey();
-  if (!settings.apiKey) return { ok: false, error: 'API key Venice belum diatur. Buka Pengaturan untuk memasukkannya.', needsKey: true };
-  if (!session.model) return { ok: false, error: 'Pilih model terlebih dahulu.' };
-  if (!fs.existsSync(session.workdir)) return { ok: false, error: `Folder kerja tidak ditemukan: ${session.workdir}` };
+  if (!settings.apiKey) return { ok: false, error: t('API key Venice belum diatur. Buka Pengaturan untuk memasukkannya.'), needsKey: true };
+  if (!session.model) return { ok: false, error: t('Pilih model terlebih dahulu.') };
+  if (!fs.existsSync(session.workdir)) return { ok: false, error: t('Folder kerja tidak ditemukan: {path}', { path: session.workdir }) };
 
   const controller = new AbortController();
   runs.set(sessionId, controller);
@@ -174,7 +176,7 @@ async function startRun(sessionId, text) {
         persist: async () => store.saveSession(session),
       });
     } catch (e) {
-      const item = { type: 'notice', id: `n${Date.now()}`, level: 'error', text: `Kesalahan internal: ${e.message}`, ts: Date.now() };
+      const item = { type: 'notice', id: `n${Date.now()}`, level: 'error', text: t('Kesalahan internal: {error}', { error: e.message }), ts: Date.now() };
       session.items.push(item);
       send(sessionId, { type: 'item', item });
     } finally {
@@ -226,6 +228,7 @@ function registerIpc() {
     const before = store.getSettings();
     const out = store.setSettings(partial || {});
     const after = store.getSettings();
+    i18n.setLang(after.language);
     if (before.apiKey !== after.apiKey || before.baseUrl !== after.baseUrl) {
       modelCache = { at: 0, sig: '', list: [] };
       if (after.apiKey) refreshBalance(false).catch(() => {});
@@ -239,7 +242,7 @@ function registerIpc() {
 
   ipcMain.handle('models:list', async (_e, opts) => {
     const settings = store.getSettings();
-    if (!settings.apiKey) return { models: [], error: 'API key belum diatur.' };
+    if (!settings.apiKey) return { models: [], error: t('API key belum diatur.') };
     try {
       return { models: await getModels(!!(opts && opts.force)) };
     } catch (e) {
@@ -251,7 +254,7 @@ function registerIpc() {
 
   ipcMain.handle('dialog:pickFolder', async (_e, defaultPath) => {
     const r = await dialog.showOpenDialog(win, {
-      title: 'Pilih folder kerja',
+      title: t('Pilih folder kerja'),
       defaultPath: defaultPath && fs.existsSync(defaultPath) ? defaultPath : undefined,
       properties: ['openDirectory', 'createDirectory'],
     });
@@ -264,7 +267,7 @@ function registerIpc() {
   ipcMain.handle('sessions:get', (_e, id) => sessionForWindow(store.getSession(id)));
   ipcMain.handle('sessions:create', (_e, opts) => {
     const workdir = opts && opts.workdir;
-    if (!workdir || !fs.existsSync(workdir)) throw new Error('Folder kerja tidak valid.');
+    if (!workdir || !fs.existsSync(workdir)) throw new Error(t('Folder kerja tidak valid.'));
     store.setSettings({ lastWorkdir: workdir, ...(opts.model ? { defaultModel: opts.model } : {}) });
     return sessionForWindow(store.createSession(opts));
   });
@@ -345,7 +348,10 @@ function createWindow() {
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
-  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  // Only a reload of the app's own page is allowed (used when the language changes).
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url !== win.webContents.getURL()) e.preventDefault();
+  });
   win.webContents.on('before-input-event', (_e, input) => {
     if (input.type === 'keyDown' && (input.key === 'F12' || (input.control && input.shift && input.key.toLowerCase() === 'i'))) {
       win.webContents.toggleDevTools();
@@ -366,6 +372,11 @@ app.on('second-instance', () => {
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   store = new Store(app.getPath('userData'), safeStorage);
+  if (!(store.raw && store.raw.language)) {
+    // First start follows the system language; existing installs keep Indonesian.
+    store.setSettings({ language: store.fresh ? (app.getLocale().toLowerCase().startsWith('id') ? 'id' : 'en') : 'id' });
+  }
+  i18n.setLang(store.getSettings().language);
   browser = new BrowserManager({ getSettings: () => store.getSettings(), profileDir: path.join(app.getPath('userData'), 'browser-profile') });
   registerIpc();
   createWindow();

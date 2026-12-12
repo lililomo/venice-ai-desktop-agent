@@ -5,6 +5,7 @@ const os = require('os');
 const path = require('path');
 const { shellLabel } = require('./tools/shell');
 const { textToolInstructions } = require('./textTools');
+const { locale } = require('../shared/i18n');
 
 const NOTE_FILES = ['VENICE.md', 'AGENTS.md', 'CLAUDE.md'];
 
@@ -24,7 +25,7 @@ function loadProjectNotes(workdir) {
 
 function buildSystemPrompt({ workdir, settings, modelId, textMode, tools, projectNotes }) {
   const now = new Date();
-  const date = now.toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+  const date = now.toLocaleDateString(locale(), { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
   const browserOn = tools.some((t) => t.name.startsWith('browser_'));
 
   let prompt = `You are Venice Agent, an autonomous assistant running on the user's Windows computer. You get things done by calling tools that act on this machine: running shell commands, reading and editing files, searching, fetching web pages${browserOn ? ', and controlling a web browser' : ''}.

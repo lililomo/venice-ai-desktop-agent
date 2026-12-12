@@ -22,6 +22,7 @@ const DEFAULT_SETTINGS = {
   maxTokens: '',
   customInstructions: '',
   lastWorkdir: '',
+  language: '',
 };
 
 function writeJsonAtomic(file, data) {
@@ -61,6 +62,8 @@ class Store {
     this.safeStorage = safeStorage;
     this.settingsFile = path.join(dir, 'settings.json');
     this.sessionsDir = path.join(dir, 'sessions');
+    // No settings file yet: first start, so the language may follow the system locale.
+    this.fresh = !fs.existsSync(this.settingsFile);
     fs.mkdirSync(this.sessionsDir, { recursive: true });
     this.raw = this.loadSettingsFile();
     this.cache = new Map();
@@ -92,6 +95,7 @@ class Store {
     const apiKey = this.decryptKey() || process.env.VENICE_API_KEY || '';
     const s = { ...DEFAULT_SETTINGS, ...rest, apiKey };
     s.permissionMode = normalizeMode(s.permissionMode);
+    s.language = s.language === 'en' ? 'en' : 'id';
     return s;
   }
 

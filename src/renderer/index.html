@@ -76,7 +76,7 @@
         <input id="model-manual" type="text" placeholder="atau ketik ID model manual" spellcheck="false">
         <button id="model-manual-btn" class="btn small" type="button">Pakai</button>
       </div>
-      <div class="muted tiny">Label <b>Alat</b> = mendukung tool calling bawaan (paling andal). Model lain memakai mode alat berbasis teks.</div>
+      <div class="muted tiny" data-i18n-html>Label <b>Alat</b> = mendukung tool calling bawaan (paling andal). Model lain memakai mode alat berbasis teks.</div>
     </div>
   </div>
 
@@ -87,6 +87,15 @@
         <button class="icon-btn" type="button" data-close title="Tutup"><span data-icon="x"></span></button>
       </div>
       <form id="settings-form" class="modal-body" autocomplete="off">
+        <h3>Bahasa / Language</h3>
+        <label class="field">
+          <span>Bahasa tampilan / Display language</span>
+          <select id="set-language">
+            <option value="id">Bahasa Indonesia</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+
         <h3>Koneksi Venice</h3>
         <label class="field">
           <span>API key</span>
@@ -187,7 +196,7 @@
           <span>Selalu disertakan untuk agen (misalnya gaya kerja, bahasa, aturan proyek)</span>
           <textarea id="set-instructions" rows="4" spellcheck="false"></textarea>
         </label>
-        <small class="muted">Tips: file <code>VENICE.md</code> atau <code>AGENTS.md</code> di folder kerja juga otomatis dibaca sebagai instruksi proyek.</small>
+        <small class="muted" data-i18n-html>Tips: file <code>VENICE.md</code> atau <code>AGENTS.md</code> di folder kerja juga otomatis dibaca sebagai instruksi proyek.</small>
       </form>
       <div class="modal-foot">
         <span id="app-info" class="muted tiny"></span>
@@ -200,6 +209,9 @@
 
   <div id="toast" role="status"></div>
 
+  <script src="../shared/i18n.js"></script>
+  <script src="../shared/lang-en-core.js"></script>
+  <script src="../shared/lang-en-ui.js"></script>
   <script src="icons.js"></script>
   <script src="markdown.js"></script>
   <script src="app.js"></script>

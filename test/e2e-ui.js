@@ -54,7 +54,7 @@ async function launch(settings) {
     await win.click('#set-test');
     await win.waitForFunction(() => /Terhubung/.test(document.querySelector('#set-test-result').textContent), null, { timeout: 10000 });
     step(`uji koneksi: ${await win.textContent('#set-test-result')}`);
-    await win.click('#settings-save');
+    await win.click('#settings-save', { noWaitAfter: true });
     await win.waitForSelector('#banner', { state: 'hidden' });
     step('key disimpan, banner hilang');
     await win.waitForSelector('#balance:not([hidden])');
@@ -184,6 +184,65 @@ async function launch(settings) {
     await win.waitForFunction(() => document.querySelector('#balance-amount').textContent === 'Saldo habis', null, { timeout: 5000 });
     step(`402: ${await win.textContent('#balance-amount')} (${await win.textContent('#balance-detail')})`);
     await shot(win, '9-saldo-habis.png');
+    if (errors.length) throw new Error(`Error di jendela: ${errors.join(' | ')}`);
+    await app.close();
+  }
+
+  // 5) English interface, then switching back to Indonesian from Settings.
+  {
+    const { app, win, errors } = await launch({ baseUrl, apiKeyPlain: 'test-key', defaultModel: 'mock-tools', lastWorkdir: workdir, browserHeadless: true, language: 'en' });
+    await win.waitForSelector('.welcome');
+    const h1 = await win.textContent('.welcome h1');
+    if (h1 !== 'What do you want to get done?') throw new Error(`judul sambutan belum bahasa Inggris: ${h1}`);
+    // Words that only appear in the Indonesian interface.
+    const INDO = /\b(Sesi|Pengaturan|Kirim|Izinkan|Tolak|menunggu|Pilih|folder kerja|Riwayat|Saldo|berjalan|Lewati|Pertanyaan|Agen|baris|perintah|Sedang|dibatalkan)\b/;
+    const leftovers = async (where) => {
+      const text = await win.evaluate(() => {
+        const vis = (el) => !el.closest('[hidden]');
+        const attrs = [...document.querySelectorAll('[placeholder],[title]')].filter(vis).map((e) => `${e.getAttribute('placeholder') || ''} ${e.getAttribute('title') || ''}`);
+        // What the (mock) model and the user wrote is not interface text.
+        const hide = [...document.querySelectorAll('.msg.assistant .md, .msg.user, .ask-q, .ask-opts, .ask-done-q, .ask-done-a, .tool-summary, .s-item .t, #session-title')];
+        hide.forEach((el) => (el.dataset.e2eHidden = el.style.display || '-', (el.style.display = 'none')));
+        const body = document.body.innerText;
+        hide.forEach((el) => (el.style.display = el.dataset.e2eHidden === '-' ? '' : el.dataset.e2eHidden));
+        return `${body}\n${attrs.join('\n')}`;
+      });
+      const bad = text.split('\n').filter((l) => INDO.test(l));
+      if (bad.length) throw new Error(`teks Indonesia tersisa (${where}): ${bad.slice(0, 5).join(' | ')}`);
+    };
+    await leftovers('sambutan');
+    await shot(win, '10-en-awal.png');
+
+    await win.fill('#input', 'jalankan sesuatu');
+    await win.press('#input', 'Enter');
+    await win.waitForSelector('.tool.waiting .perm');
+    if ((await win.textContent('.perm [data-act="allow"]')) !== 'Allow') throw new Error('tombol izin belum bahasa Inggris');
+    await leftovers('permintaan izin');
+    await shot(win, '11-en-izin.png');
+    await win.click('.perm [data-act="allow"]');
+    await win.waitForFunction(() => !document.querySelector('#send-btn').classList.contains('stop'), null, { timeout: 15000 });
+    await win.click('.tool-head');
+    await leftovers('setelah perintah');
+
+    await win.fill('#input', 'tanya saya dulu');
+    await win.press('#input', 'Enter');
+    await win.waitForSelector('.ask .ask-opt');
+    if ((await win.textContent('.ask [data-act="answer-skip"]')) !== 'Skip') throw new Error('tombol Lewati belum bahasa Inggris');
+    await leftovers('pertanyaan');
+    await win.click('.ask-opt[data-value="Python"]');
+    await win.waitForFunction(() => !document.querySelector('#send-btn').classList.contains('stop'), null, { timeout: 15000 });
+    await shot(win, '12-en-selesai.png');
+    step('tampilan bahasa Inggris: sambutan, izin, output alat, dan pertanyaan tanpa teks Indonesia');
+
+    await win.click('#btn-settings');
+    await win.waitForSelector('#settings-modal:not([hidden])');
+    if ((await win.textContent('#settings-title')) !== 'Settings') throw new Error('judul pengaturan belum bahasa Inggris');
+    await leftovers('pengaturan');
+    await shot(win, '13-en-pengaturan.png');
+    await win.selectOption('#set-language', 'id');
+    await win.click('#settings-save', { noWaitAfter: true });
+    await win.waitForFunction(() => document.querySelector('#btn-settings') && /Pengaturan/.test(document.querySelector('#btn-settings').textContent), null, { timeout: 10000 });
+    step('ganti bahasa di Pengaturan: jendela dimuat ulang dalam bahasa Indonesia');
     if (errors.length) throw new Error(`Error di jendela: ${errors.join(' | ')}`);
     await app.close();
   }

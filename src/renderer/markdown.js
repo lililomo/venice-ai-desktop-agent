@@ -3,11 +3,12 @@
   'use strict';
 
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const t = (k) => (window.I18n ? window.I18n.t(k) : k);
   const LIST_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 
   function safeUrl(u) {
-    const t = u.trim();
-    return /^(https?:|mailto:)/i.test(t) ? t : null;
+    const v = u.trim();
+    return /^(https?:|mailto:)/i.test(v) ? v : null;
   }
 
   function inline(text) {
@@ -101,8 +102,8 @@
         while (i < lines.length && !lines[i].trim().startsWith(marker)) buf.push(lines[i++]);
         i++;
         html +=
-          `<div class="code-block"><div class="code-head"><span>${esc(lang || 'kode')}</span>` +
-          `<button class="copy-btn" type="button">Salin</button></div><pre><code>${esc(buf.join('\n'))}</code></pre></div>`;
+          `<div class="code-block"><div class="code-head"><span>${esc(lang || t('kode'))}</span>` +
+          `<button class="copy-btn" type="button">${t('Salin')}</button></div><pre><code>${esc(buf.join('\n'))}</code></pre></div>`;
         continue;
       }
       if (!line.trim()) {

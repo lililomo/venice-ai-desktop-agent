@@ -5,13 +5,14 @@ const { buildSystemPrompt, loadProjectNotes } = require('./prompt');
 const { parseTextToolCalls, formatTextToolResults } = require('./textTools');
 const { decide, grantAlways, normalizeMode } = require('./permissions');
 const { newId, stripThinking, tryParseJson, truncateMiddle, sleep, isAbort, abortError } = require('./util');
+const { t } = require('../shared/i18n');
 
 const MODEL_TOOL_OUTPUT_LIMIT = 30000;
 const UI_OUTPUT_LIMIT = 20000;
 
 function makeTitle(text) {
-  const t = String(text).replace(/\s+/g, ' ').trim();
-  return t.length > 60 ? `${t.slice(0, 57)}…` : t || 'Sesi baru';
+  const s = String(text).replace(/\s+/g, ' ').trim();
+  return s.length > 60 ? `${s.slice(0, 57)}…` : s || t('Sesi baru');
 }
 
 function useTextMode(settings, model, session) {
@@ -52,7 +53,7 @@ function prepareMessages(messages, contextTokens) {
     if (!Array.isArray(m.content) || !m.content.some((p) => p.type === 'image_url')) continue;
     if (seenImage) {
       const text = m.content.filter((p) => p.type === 'text').map((p) => p.text).join('\n');
-      m.content = `${text}\n[gambar lama dihapus untuk menghemat konteks]`.trim();
+      m.content = `${text}\n${t('[gambar lama dihapus untuk menghemat konteks]')}`.trim();
     }
     seenImage = true;
   }
@@ -65,7 +66,7 @@ function prepareMessages(messages, contextTokens) {
     const isOutput = m.role === 'tool' || (m._kind === 'tool-result' && typeof m.content === 'string');
     if (isOutput && typeof m.content === 'string' && m.content.length > 600) {
       total -= m.content.length - 160;
-      m.content = `${m.content.slice(0, 140)}\n[output lama dipangkas]`;
+      m.content = `${m.content.slice(0, 140)}\n${t('[output lama dipangkas]')}`;
     }
   }
 
@@ -78,7 +79,7 @@ function prepareMessages(messages, contextTokens) {
     dropped = true;
   }
   if (dropped && msgs[0] && msgs[0].role === 'user' && typeof msgs[0].content === 'string') {
-    msgs[0].content = `[Catatan: bagian awal percakapan ini dihapus agar muat di konteks model.]\n\n${msgs[0].content}`;
+    msgs[0].content = `${t('[Catatan: bagian awal percakapan ini dihapus agar muat di konteks model.]')}\n\n${msgs[0].content}`;
   }
 
   return msgs
@@ -121,10 +122,10 @@ async function callWithRetry(fn, signal, onRetry) {
 }
 
 function addUsage(total, u) {
-  const t = total || { prompt_tokens: 0, completion_tokens: 0 };
+  const sum = total || { prompt_tokens: 0, completion_tokens: 0 };
   return {
-    prompt_tokens: t.prompt_tokens + (u.prompt_tokens || 0),
-    completion_tokens: t.completion_tokens + (u.completion_tokens || 0),
+    prompt_tokens: sum.prompt_tokens + (u.prompt_tokens || 0),
+    completion_tokens: sum.completion_tokens + (u.completion_tokens || 0),
   };
 }
 
@@ -222,7 +223,7 @@ async function runAgent(opts) {
         signal,
         (e, ms, n, max) => {
           patch(aItem, { content: '', reasoning: '' });
-          const text = `${e.message}. Mencoba lagi dalam ${Math.round(ms / 1000)} detik (percobaan ${n} dari ${max})…`;
+          const text = t('{error}. Mencoba lagi dalam {seconds} detik (percobaan {n} dari {max})…', { error: e.message, seconds: Math.round(ms / 1000), n, max });
           if (retryNotice) patch(retryNotice, { text });
           else retryNotice = notice('warn', text);
         },
@@ -240,12 +241,18 @@ async function runAgent(opts) {
       if (!textMode && e.status === 400 && /tool|function/i.test(e.message) && settings.toolMode !== 'native') {
         session.textMode = true;
         remove(aItem);
-        notice('info', 'Model ini menolak tool calling bawaan. Beralih ke mode alat berbasis teks.');
+        notice('info', t('Model ini menolak tool calling bawaan. Beralih ke mode alat berbasis teks.'));
         step--;
         continue;
       }
       if (!aItem.content && !aItem.reasoning) remove(aItem);
-      notice('error', isNetworkError(e) ? `${e.message}. Sudah dicoba ulang ${NET_RETRY_DELAYS.length} kali. Kirim pesan lagi (misalnya "lanjutkan") untuk meneruskan.${e.detail ? `\nDetail: ${e.detail}` : ''}` : e.message);
+      notice(
+        'error',
+        isNetworkError(e)
+          ? t('{error}. Sudah dicoba ulang {n} kali. Kirim pesan lagi (misalnya "lanjutkan") untuk meneruskan.', { error: e.message, n: NET_RETRY_DELAYS.length }) +
+              (e.detail ? `\n${t('Detail: {detail}', { detail: e.detail })}` : '')
+          : e.message,
+      );
       return 'error';
     }
 
@@ -274,8 +281,8 @@ async function runAgent(opts) {
     session.messages.push(assistantMsg);
 
     if (!calls.length) {
-      if (result.finishReason === 'length') notice('warn', 'Jawaban terpotong karena batas token. Ketik "lanjutkan" untuk meneruskan.');
-      else if (!stripThinking(content) && !aItem.reasoning.trim()) notice('warn', 'Model tidak memberi jawaban. Coba ulangi atau ganti model.');
+      if (result.finishReason === 'length') notice('warn', t('Jawaban terpotong karena batas token. Ketik "lanjutkan" untuk meneruskan.'));
+      else if (!stripThinking(content) && !aItem.reasoning.trim()) notice('warn', t('Model tidak memberi jawaban. Coba ulangi atau ganti model.'));
       await save();
       return 'done';
     }
@@ -311,15 +318,19 @@ async function runAgent(opts) {
 
       if (!tool || !tools.includes(tool)) {
         const invalid = name === '__invalid__';
-        patch(tItem, { status: 'error', label: invalid ? 'Panggilan alat rusak' : name, output: invalid ? 'Blok <tool_call> tidak berisi JSON yang valid.' : `Alat "${name}" tidak tersedia.` });
+        patch(tItem, {
+          status: 'error',
+          label: invalid ? t('Panggilan alat rusak') : name,
+          output: invalid ? t('Blok <tool_call> tidak berisi JSON yang valid.') : t('Alat "{name}" tidak tersedia.', { name }),
+        });
         record(
           `Error: ${invalid ? 'the <tool_call> block was not valid JSON with "name" and "arguments".' : `unknown tool "${name}".`} ` +
-            `Available tools: ${tools.map((t) => t.name).join(', ')}`,
+            `Available tools: ${tools.map((x) => x.name).join(', ')}`,
         );
         continue;
       }
       if (!args) {
-        patch(tItem, { status: 'error', output: 'Argumen dari model bukan JSON yang valid.' });
+        patch(tItem, { status: 'error', output: t('Argumen dari model bukan JSON yang valid.') });
         record('Error: the arguments were not a valid JSON object. Call the tool again with valid JSON arguments.');
         continue;
       }
@@ -338,14 +349,14 @@ async function runAgent(opts) {
         await save();
         const answer = (await askPermission(requestId, { kind: 'permission', danger: !!decision.danger })) || { decision: 'deny' };
         if (signal.aborted) {
-          patch(tItem, { status: 'cancelled', permission: null, output: 'Dibatalkan' });
+          patch(tItem, { status: 'cancelled', permission: null, output: t('Dibatalkan') });
           record('Cancelled by the user.');
           halt = 'stopped';
           continue;
         }
         if (answer.decision === 'deny') {
           const fb = String(answer.feedback || '').trim();
-          patch(tItem, { status: 'denied', permission: null, output: fb ? `Ditolak: ${fb}` : 'Ditolak' });
+          patch(tItem, { status: 'denied', permission: null, output: fb ? t('Ditolak: {feedback}', { feedback: fb }) : t('Ditolak') });
           record(`The user denied this action.${fb ? ` Their note: ${fb}` : ''} Do not retry it; wait for the user's instructions.`);
           halt = 'denied';
           continue;
@@ -357,7 +368,7 @@ async function runAgent(opts) {
       try {
         const res = await tool.execute(args, {
           ...toolCtx,
-          onProgress: (t) => emit({ type: 'item-delta', id: tItem.id, field: 'live', text: t }),
+          onProgress: (text) => emit({ type: 'item-delta', id: tItem.id, field: 'live', text }),
           // ask_user: always waits for the user, whatever the permission mode.
           askUser: async (q) => {
             const requestId = newId('q_');
@@ -378,7 +389,7 @@ async function runAgent(opts) {
         if (res.image && model?.vision) images.push(res.image);
       } catch (e) {
         if (isAbort(e, signal)) {
-          patch(tItem, { status: 'cancelled', output: 'Dibatalkan' });
+          patch(tItem, { status: 'cancelled', output: t('Dibatalkan') });
           record('Cancelled by the user.');
           halt = 'stopped';
           continue;
@@ -407,7 +418,7 @@ async function runAgent(opts) {
     if (halt) return halt;
   }
 
-  notice('warn', `Batas ${maxSteps} langkah tercapai. Ketik "lanjutkan" jika ingin agen meneruskan.`);
+  notice('warn', t('Batas {n} langkah tercapai. Ketik "lanjutkan" jika ingin agen meneruskan.', { n: maxSteps }));
   return 'max-steps';
 }
 

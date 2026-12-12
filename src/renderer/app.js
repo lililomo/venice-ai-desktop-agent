@@ -5,6 +5,7 @@
   const api = window.api;
   const I = window.Icons;
   const MD = window.Markdown;
+  const t = window.I18n.t;
   const esc = MD.escape;
   const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -36,19 +37,52 @@
 
   const TOPUP_URL = 'https://venice.ai/settings/api';
 
-  const MODE_HELP = {
-    manual: 'Manual: setiap perintah, edit file, dan aksi browser menunggu izin Anda.',
-    auto: 'Auto: aksi dijalankan otomatis; hanya aksi berbahaya (hapus data, edit di luar folder) yang ditanya.',
-    bypass: 'Bypass Permission: semua aksi langsung diizinkan tanpa bertanya.',
-  };
+  const modeHelp = (mode) =>
+    ({
+      manual: t('Manual: setiap perintah, edit file, dan aksi browser menunggu izin Anda.'),
+      auto: t('Auto: aksi dijalankan otomatis; hanya aksi berbahaya (hapus data, edit di luar folder) yang ditanya.'),
+      bypass: t('Bypass Permission: semua aksi langsung diizinkan tanpa bertanya.'),
+    })[mode];
   const normMode = (m) => (m === 'auto' || m === 'bypass' || m === 'manual' ? m : m === 'auto-all' ? 'auto' : 'manual');
 
-  const EXAMPLES = [
-    'Jelaskan isi folder ini dan apa fungsinya',
-    'Buat halaman web portofolio sederhana, lalu buka di browser untuk dicek',
-    'Cari error di proyek ini lalu perbaiki',
-    'Buka situs berita dan ringkas 5 berita utama hari ini',
+  const examples = () => [
+    t('Jelaskan isi folder ini dan apa fungsinya'),
+    t('Buat halaman web portofolio sederhana, lalu buka di browser untuk dicek'),
+    t('Cari error di proyek ini lalu perbaiki'),
+    t('Buka situs berita dan ringkas 5 berita utama hari ini'),
   ];
+
+  /** Untitled sessions are stored as 'Sesi baru': show that in the current language. */
+  const displayTitle = (title) => (!title || title === 'Sesi baru' || title === 'New session' ? t('Sesi baru') : title);
+
+  /** Text written by the agent core in an earlier session: translate it if it is a known string. */
+  const tx = (s) => (s ? t(String(s)) : '');
+
+  /** Static text in index.html: text nodes, a few attributes and [data-i18n-html] blocks. */
+  function translateDom(root = document.body) {
+    document.documentElement.lang = window.I18n.getLang();
+    if (window.I18n.getLang() === 'id') return;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const n of nodes) {
+      const raw = n.nodeValue;
+      const key = raw.trim();
+      if (!key || n.parentElement.closest('[data-i18n-html], script, style')) continue;
+      const out = t(key);
+      if (out !== key) n.nodeValue = raw.replace(key, out);
+    }
+    root.querySelectorAll('[placeholder], [title], [aria-label]').forEach((el) => {
+      for (const a of ['placeholder', 'title', 'aria-label']) {
+        const v = el.getAttribute(a);
+        if (v && t(v) !== v) el.setAttribute(a, t(v));
+      }
+    });
+    root.querySelectorAll('[data-i18n-html]').forEach((el) => {
+      const key = el.innerHTML.trim();
+      if (t(key) !== key) el.innerHTML = t(key);
+    });
+  }
 
   const state = {
     settings: {},
@@ -100,12 +134,12 @@
   function timeAgo(ts) {
     if (!ts) return '';
     const s = Math.floor((Date.now() - ts) / 1000);
-    if (s < 60) return 'baru saja';
-    if (s < 3600) return `${Math.floor(s / 60)} mnt lalu`;
-    if (s < 86400) return `${Math.floor(s / 3600)} jam lalu`;
-    if (s < 172800) return 'kemarin';
-    if (s < 604800) return `${Math.floor(s / 86400)} hari lalu`;
-    return new Date(ts).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' });
+    if (s < 60) return t('baru saja');
+    if (s < 3600) return t('{n} mnt lalu', { n: Math.floor(s / 60) });
+    if (s < 86400) return t('{n} jam lalu', { n: Math.floor(s / 3600) });
+    if (s < 172800) return t('kemarin');
+    if (s < 604800) return t('{n} hari lalu', { n: Math.floor(s / 86400) });
+    return new Date(ts).toLocaleDateString(window.I18n.locale(), { day: 'numeric', month: 'short' });
   }
 
   function fmtK(n) {
@@ -231,20 +265,20 @@
 
   function splitAssistant(text, reasoningField) {
     let reasoning = reasoningField || '';
-    let t = String(text || '');
-    const fake = t.search(/<tool_result\b/i);
-    if (fake >= 0) t = t.slice(0, fake);
-    t = t.replace(/<tool_call>[\s\S]*?(<\/tool_call>|$)/gi, '');
-    t = t.replace(/<think>([\s\S]*?)(<\/think>|$)/gi, (_m, r) => {
+    let body = String(text || '');
+    const fake = body.search(/<tool_result\b/i);
+    if (fake >= 0) body = body.slice(0, fake);
+    body = body.replace(/<tool_call>[\s\S]*?(<\/tool_call>|$)/gi, '');
+    body = body.replace(/<think>([\s\S]*?)(<\/think>|$)/gi, (_m, r) => {
       reasoning += (reasoning ? '\n' : '') + r;
       return '';
     });
-    const close = t.toLowerCase().indexOf('</think>');
+    const close = body.toLowerCase().indexOf('</think>');
     if (close >= 0) {
-      reasoning += t.slice(0, close);
-      t = t.slice(close + 8);
+      reasoning += body.slice(0, close);
+      body = body.slice(close + 8);
     }
-    return { reasoning: reasoning.trim(), answer: t.trim() };
+    return { reasoning: reasoning.trim(), answer: body.trim() };
   }
 
   function toolIcon(name) {
@@ -263,18 +297,18 @@
   function statusHtml(status, it) {
     switch (status) {
       case 'running':
-        return '<span class="tool-status"><span class="spinner"></span>berjalan</span>';
+        return '<span class="tool-status"><span class="spinner"></span>' + t('berjalan') + '</span>';
       case 'waiting':
-        if (it && it.question) return `<span class="tool-status waiting">${I.help}menunggu jawaban</span>`;
-        return `<span class="tool-status waiting">${I.shield}menunggu izin</span>`;
+        if (it && it.question) return `<span class="tool-status waiting">${I.help}${t('menunggu jawaban')}</span>`;
+        return `<span class="tool-status waiting">${I.shield}${t('menunggu izin')}</span>`;
       case 'done':
         return `<span class="tool-status done">${I.check}</span>`;
       case 'error':
-        return `<span class="tool-status error">${I.x}gagal</span>`;
+        return `<span class="tool-status error">${I.x}${t('gagal')}</span>`;
       case 'denied':
-        return `<span class="tool-status denied">${I.ban}ditolak</span>`;
+        return `<span class="tool-status denied">${I.ban}${t('ditolak')}</span>`;
       case 'cancelled':
-        return '<span class="tool-status">dibatalkan</span>';
+        return `<span class="tool-status">${t('dibatalkan')}</span>`;
       default:
         return '';
     }
@@ -283,7 +317,7 @@
   function diffHtml(removed, added, path, line) {
     const del = String(removed ?? '').split(/\r?\n/).map((l) => `<div class="del">- ${esc(l)}</div>`).join('');
     const add = String(added ?? '').split(/\r?\n/).map((l) => `<div class="add">+ ${esc(l)}</div>`).join('');
-    const head = path ? `<div class="lbl">${esc(path)}${line ? ` · baris ${line}` : ''}</div>` : '';
+    const head = path ? `<div class="lbl">${esc(path)}${line ? ` · ${t('baris {n}', { n: line })}` : ''}</div>` : '';
     return `${head}<div class="diff">${del}${add}</div>`;
   }
 
@@ -297,28 +331,28 @@
     let h = '';
     const args = it.args && typeof it.args === 'object' ? it.args : null;
     const bigArgTools = ['write_file', 'edit_file', 'ask_user'];
-    if (!args && it.args) h += `<div class="lbl">Argumen (mentah)</div><pre>${esc(String(it.args))}</pre>`;
+    if (!args && it.args) h += `<div class="lbl">${t('Argumen (mentah)')}</div><pre>${esc(String(it.args))}</pre>`;
     else if (args && Object.keys(args).length > 1 && !bigArgTools.includes(it.name)) {
-      h += `<div class="lbl">Argumen</div><pre>${esc(JSON.stringify(args, null, 2))}</pre>`;
+      h += `<div class="lbl">${t('Argumen')}</div><pre>${esc(JSON.stringify(args, null, 2))}</pre>`;
     } else if (args && it.name === 'browser_evaluate') {
       h += `<pre>${esc(args.script || '')}</pre>`;
     }
     const d = it.display;
     if (d && d.kind === 'answer') {
-      return `<div class="lbl">Pertanyaan</div><div class="ask-done-q">${esc(d.question)}</div>` +
-        `<div class="lbl">Jawaban Anda</div><div class="ask-done-a">${d.skipped ? '<span class="muted">(dilewati)</span>' : esc(d.answer)}</div>`;
+      return `<div class="lbl">${t('Pertanyaan')}</div><div class="ask-done-q">${esc(d.question)}</div>` +
+        `<div class="lbl">${t('Jawaban Anda')}</div><div class="ask-done-a">${d.skipped ? `<span class="muted">${t('(dilewati)')}</span>` : esc(d.answer)}</div>`;
     }
     if (d && d.kind === 'diff') h += diffHtml(d.removed, d.added, d.path, d.line);
     if (d && d.kind === 'write') {
-      h += `<div class="lbl">${esc(d.path)} · ${d.lines} baris ${d.existed ? '(ditimpa)' : '(baru)'}</div><pre>${esc(d.preview)}${d.lines > 60 ? '\n…' : ''}</pre>`;
+      h += `<div class="lbl">${esc(d.path)} · ${t('{n} baris', { n: d.lines })} ${d.existed ? t('(ditimpa)') : t('(baru)')}</div><pre>${esc(d.preview)}${d.lines > 60 ? '\n…' : ''}</pre>`;
     }
     if (it.image) h += `<img class="tool-img" src="${it.image}" alt="Screenshot">`;
-    if (it.imageDropped) h += '<div class="muted tiny">(screenshot lama tidak disimpan)</div>';
+    if (it.imageDropped) h += `<div class="muted tiny">${t('(screenshot lama tidak disimpan)')}</div>`;
     const out = it.status === 'running' ? it.live || '' : it.output || '';
     if (out && !(d && it.status === 'done')) h += `<pre>${esc(tail(out, 20000))}</pre>`;
     else if (out && d) h += `<div class="muted tiny">${esc(oneLine(out))}</div>`;
-    else if (it.status === 'running') h += '<div class="muted tiny">Menunggu output…</div>';
-    return h || '<div class="muted tiny">Tidak ada output.</div>';
+    else if (it.status === 'running') h += `<div class="muted tiny">${t('Menunggu output…')}</div>`;
+    return h || `<div class="muted tiny">${t('Tidak ada output.')}</div>`;
   }
 
   function permHtml(it) {
@@ -327,28 +361,28 @@
     let preview;
     if (it.name === 'run_command') {
       preview = `<pre>${esc(a.command || '')}</pre>`;
-      if (a.cwd) preview += `<div class="muted tiny">Folder: ${esc(a.cwd)}</div>`;
-      if (a.background) preview += '<div class="muted tiny">Akan berjalan di latar belakang.</div>';
+      if (a.cwd) preview += `<div class="muted tiny">${t('Folder: {path}', { path: esc(a.cwd) })}</div>`;
+      if (a.background) preview += `<div class="muted tiny">${t('Akan berjalan di latar belakang.')}</div>`;
     } else if (it.name === 'edit_file') {
       preview = diffHtml(a.old_string, a.new_string, a.path);
     } else if (it.name === 'write_file') {
       const lines = String(a.content || '').split(/\r?\n/);
-      preview = `<div class="lbl">${esc(a.path || '')} · ${lines.length} baris</div><pre>${esc(lines.slice(0, 40).join('\n'))}${lines.length > 40 ? '\n…' : ''}</pre>`;
+      preview = `<div class="lbl">${esc(a.path || '')} · ${t('{n} baris', { n: lines.length })}</div><pre>${esc(lines.slice(0, 40).join('\n'))}${lines.length > 40 ? '\n…' : ''}</pre>`;
     } else if (it.name === 'browser_type') {
-      preview = `<div class="lbl">Teks yang akan diketik${a.submit ? ' (lalu Enter)' : ''}</div><pre>${esc(String(a.text ?? ''))}</pre>`;
+      preview = `<div class="lbl">${t('Teks yang akan diketik')}${a.submit ? t(' (lalu Enter)') : ''}</div><pre>${esc(String(a.text ?? ''))}</pre>`;
     } else if (it.name === 'browser_evaluate') {
       preview = `<pre>${esc(a.script || '')}</pre>`;
     } else {
       preview = `<pre>${esc(JSON.stringify(a, null, 2))}</pre>`;
     }
     return `<div class="perm" data-req="${esc(p.requestId)}">
-      <div class="perm-reason">${p.danger ? I.alert : I.shield}<span>${esc(p.reason || 'Izinkan aksi ini?')}</span></div>
+      <div class="perm-reason">${p.danger ? I.alert : I.shield}<span>${esc(p.reason ? tx(p.reason) : t('Izinkan aksi ini?'))}</span></div>
       ${preview}
       <div class="perm-actions">
-        <button class="btn small ${p.danger ? 'danger' : 'primary'}" type="button" data-act="allow">Izinkan</button>
-        ${p.canAlways ? `<button class="btn small" type="button" data-act="always">${esc(p.alwaysLabel)}</button>` : ''}
-        <button class="btn small ghost" type="button" data-act="deny">Tolak</button>
-        <input type="text" class="perm-note" placeholder="Catatan untuk agen jika ditolak (opsional)">
+        <button class="btn small ${p.danger ? 'danger' : 'primary'}" type="button" data-act="allow">${t('Izinkan')}</button>
+        ${p.canAlways ? `<button class="btn small" type="button" data-act="always">${esc(tx(p.alwaysLabel))}</button>` : ''}
+        <button class="btn small ghost" type="button" data-act="deny">${t('Tolak')}</button>
+        <input type="text" class="perm-note" placeholder="${t('Catatan untuk agen jika ditolak (opsional)')}">
       </div>
     </div>`;
   }
@@ -366,11 +400,11 @@
       <div class="ask-q">${I.help}<span>${esc(q.question)}</span></div>
       ${choices}
       <div class="ask-actions">
-        <input type="text" class="ask-text" placeholder="${opts.length ? 'Atau tulis jawaban sendiri…' : 'Tulis jawaban Anda…'}">
-        <button class="btn small primary" type="button" data-act="answer-send">Kirim</button>
-        <button class="btn small ghost" type="button" data-act="answer-skip">Lewati</button>
+        <input type="text" class="ask-text" placeholder="${opts.length ? t('Atau tulis jawaban sendiri…') : t('Tulis jawaban Anda…')}">
+        <button class="btn small primary" type="button" data-act="answer-send">${t('Kirim')}</button>
+        <button class="btn small ghost" type="button" data-act="answer-skip">${t('Lewati')}</button>
       </div>
-      <div class="muted tiny">Pertanyaan selalu menunggu jawaban Anda, apa pun mode izinnya.</div>
+      <div class="muted tiny">${t('Pertanyaan selalu menunggu jawaban Anda, apa pun mode izinnya.')}</div>
     </div>`;
   }
 
@@ -390,7 +424,7 @@
       const wasOpen = !!(node.querySelector('details.thinking') || {}).open;
       let html = '';
       if (reasoning) {
-        const label = it.streaming && !answer ? 'Sedang berpikir…' : 'Proses berpikir';
+        const label = it.streaming && !answer ? t('Sedang berpikir…') : t('Proses berpikir');
         html += `<details class="thinking"${wasOpen ? ' open' : ''}><summary>${I.chevronRight}<span>${label}</span></summary><div class="th-body">${esc(reasoning)}</div></details>`;
       }
       if (answer) html += `<div class="md">${MD.render(answer)}</div>`;
@@ -402,7 +436,7 @@
       node.className = `tool ${it.status || ''}${open ? ' open' : ''}${danger ? ' danger' : ''}`;
       let html =
         `<button class="tool-head" type="button" data-act="toggle"><span class="tool-chev">${I.chevronRight}</span>` +
-        `<span class="tool-icon">${toolIcon(it.name)}</span><span class="tool-label">${esc(it.label || it.name)}</span>` +
+        `<span class="tool-icon">${toolIcon(it.name)}</span><span class="tool-label">${esc(tx(it.label) || it.name)}</span>` +
         `<span class="tool-summary">${esc(oneLine(toolSummary(it)))}</span>${statusHtml(it.status, it)}</button>`;
       if (open) html += `<div class="tool-body">${toolBody(it)}</div>`;
       if (it.status === 'waiting' && it.permission) html += permHtml(it);
@@ -420,7 +454,7 @@
     } else if (it.type === 'notice') {
       node.className = `notice ${it.level || 'info'}`;
       const icon = it.level === 'error' || it.level === 'warn' ? I.alert : I.info;
-      node.innerHTML = `${icon}<div>${esc(it.text)}</div>`;
+      node.innerHTML = `${icon}<div>${esc(tx(it.text))}</div>`;
     }
   }
 
@@ -457,7 +491,7 @@
     els.messages.innerHTML = '<div class="msgs-inner"></div>';
     const inner = innerContainer();
     if (!cur.items.length) {
-      inner.innerHTML = `<div class="session-empty">Sesi di <b>${esc(basename(cur.workdir))}</b>. Ketik permintaan Anda di bawah.</div>`;
+      inner.innerHTML = `<div class="session-empty">${t('Sesi di <b>{name}</b>. Ketik permintaan Anda di bawah.', { name: esc(basename(cur.workdir)) })}</div>`;
     }
     for (const it of cur.items) {
       const node = document.createElement('div');
@@ -479,12 +513,12 @@
     }
     return `<div class="welcome">
       <div class="welcome-logo">${I.logo}</div>
-      <h1>Apa yang ingin dikerjakan?</h1>
-      <p>Agen bekerja di folder yang Anda pilih: menjalankan perintah, membaca dan mengedit file, serta memakai browser. Mode izin di kanan atas (Manual, Auto, Bypass) menentukan kapan agen meminta izin Anda.</p>
-      <div class="folder-pick">${I.folder}<span class="fp-path">${esc(draft || 'Belum ada folder kerja')}</span>
-        <button class="btn small" type="button" data-act="pick-folder">${draft ? 'Ganti…' : 'Pilih folder…'}</button></div>
+      <h1>${t('Apa yang ingin dikerjakan?')}</h1>
+      <p>${t('Agen bekerja di folder yang Anda pilih: menjalankan perintah, membaca dan mengedit file, serta memakai browser. Mode izin di kanan atas (Manual, Auto, Bypass) menentukan kapan agen meminta izin Anda.')}</p>
+      <div class="folder-pick">${I.folder}<span class="fp-path">${esc(draft || t('Belum ada folder kerja'))}</span>
+        <button class="btn small" type="button" data-act="pick-folder">${draft ? t('Ganti…') : t('Pilih folder…')}</button></div>
       ${recents.length ? `<div class="recent">${recents.map((p) => `<button class="chip" type="button" data-act="recent" data-path="${esc(p)}" title="${esc(p)}">${I.folder}<span class="p">${esc(p)}</span></button>`).join('')}</div>` : '<div class="recent"></div>'}
-      <div class="examples">${EXAMPLES.map((t) => `<button class="example" type="button" data-act="example" data-text="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+      <div class="examples">${examples().map((ex) => `<button class="example" type="button" data-act="example" data-text="${esc(ex)}">${esc(ex)}</button>`).join('')}</div>
     </div>`;
   }
 
@@ -499,8 +533,8 @@
     if (copy) {
       const code = copy.closest('.code-block').querySelector('code').textContent;
       navigator.clipboard.writeText(code).then(() => {
-        copy.textContent = 'Tersalin';
-        setTimeout(() => (copy.textContent = 'Salin'), 1200);
+        copy.textContent = t('Tersalin');
+        setTimeout(() => (copy.textContent = t('Salin')), 1200);
       });
       return;
     }
@@ -534,7 +568,7 @@
       const own = ($('.ask-text', box) || {}).value || '';
       const answer = [...picked, own.trim()].filter(Boolean).join(', ');
       if (!answer) {
-        toast(picked.length || !box.querySelector('.ask-opts') ? 'Tulis jawaban dulu, atau tekan Lewati.' : 'Pilih salah satu opsi atau tulis jawaban sendiri.');
+        toast(picked.length || !box.querySelector('.ask-opts') ? t('Tulis jawaban dulu, atau tekan Lewati.') : t('Pilih salah satu opsi atau tulis jawaban sendiri.'));
         return;
       }
       answerQuestion(box, answer);
@@ -573,14 +607,14 @@
     if (!box) return;
     box.querySelectorAll('button, input').forEach((b) => (b.disabled = true));
     api.answerQuestion(box.dataset.req, answer).then((ok) => {
-      if (!ok) toast('Pertanyaan ini sudah tidak berlaku.', true);
+      if (!ok) toast(t('Pertanyaan ini sudah tidak berlaku.'), true);
     });
   }
 
   function toolSummary(it) {
     const d = it.display;
-    if (d && d.kind === 'answer') return `${d.question} → ${d.skipped ? '(dilewati)' : d.answer}`;
-    return it.summary;
+    if (d && d.kind === 'answer') return `${d.question} → ${d.skipped ? t('(dilewati)') : d.answer}`;
+    return tx(it.summary);
   }
 
   function answerPermission(permEl, decision) {
@@ -588,7 +622,7 @@
     const note = ($('.perm-note', permEl) || {}).value || '';
     permEl.querySelectorAll('button, input').forEach((b) => (b.disabled = true));
     api.respondPermission(permEl.dataset.req, decision, note).then((ok) => {
-      if (!ok) toast('Permintaan izin ini sudah tidak berlaku.', true);
+      if (!ok) toast(t('Permintaan izin ini sudah tidak berlaku.'), true);
     });
   }
 
@@ -597,16 +631,16 @@
   function renderSessionList() {
     const cur = state.current ? state.current.id : null;
     if (!state.sessions.length) {
-      els.sessionList.innerHTML = '<div class="side-empty">Belum ada sesi. Pilih folder kerja lalu kirim permintaan pertama Anda.</div>';
+      els.sessionList.innerHTML = `<div class="side-empty">${t('Belum ada sesi. Pilih folder kerja lalu kirim permintaan pertama Anda.')}</div>`;
       return;
     }
     els.sessionList.innerHTML = state.sessions
       .map((s) => {
         const running = state.running.has(s.id);
         return `<div class="s-item${s.id === cur ? ' active' : ''}" data-id="${esc(s.id)}" role="button" tabindex="0">
-          <div class="s-title">${running ? '<span class="s-dot"></span>' : ''}<span class="t">${esc(s.title || 'Sesi baru')}</span></div>
+          <div class="s-title">${running ? '<span class="s-dot"></span>' : ''}<span class="t">${esc(displayTitle(s.title))}</span></div>
           <div class="s-sub" title="${esc(s.workdir)}">${esc(basename(s.workdir))} · ${timeAgo(s.updatedAt)}</div>
-          <div class="s-actions"><button type="button" data-sact="rename" title="Ganti nama">${I.pencil}</button><button type="button" data-sact="delete" title="Hapus sesi">${I.trash}</button></div>
+          <div class="s-actions"><button type="button" data-sact="rename" title="${t('Ganti nama')}">${I.pencil}</button><button type="button" data-sact="delete" title="${t('Hapus sesi')}">${I.trash}</button></div>
         </div>`;
       })
       .join('');
@@ -619,7 +653,7 @@
     const sact = e.target.closest('[data-sact]');
     if (sact && sact.dataset.sact === 'delete') {
       const s = state.sessions.find((x) => x.id === id);
-      if (!window.confirm(`Hapus sesi "${s ? s.title : ''}"?\nRiwayatnya tidak bisa dikembalikan.`)) return;
+      if (!window.confirm(`${t('Hapus sesi "{title}"?', { title: s ? displayTitle(s.title) : '' })}\n${t('Riwayatnya tidak bisa dikembalikan.')}`)) return;
       await api.deleteSession(id);
       if (state.current && state.current.id === id) newSession();
       await refreshSessions();
@@ -675,15 +709,15 @@
 
   function renderTopbar() {
     const cur = state.current;
-    els.title.textContent = cur ? cur.title || 'Sesi baru' : 'Sesi baru';
+    els.title.textContent = cur ? displayTitle(cur.title) : t('Sesi baru');
     const wd = cur ? cur.workdir : state.draftWorkdir;
-    els.workdirChip.innerHTML = `${I.folder}<span class="p">${esc(wd || 'Pilih folder kerja')}</span>`;
-    els.workdirChip.title = cur ? 'Buka folder di File Explorer' : 'Pilih folder kerja';
+    els.workdirChip.innerHTML = `${I.folder}<span class="p">${esc(wd || t('Pilih folder kerja'))}</span>`;
+    els.workdirChip.title = cur ? t('Buka folder di File Explorer') : t('Pilih folder kerja');
     const mode = normMode((cur && cur.permissionMode) || state.settings.permissionMode);
     els.permMode.value = mode;
     els.permMode.classList.toggle('auto', mode === 'auto');
     els.permMode.classList.toggle('bypass', mode === 'bypass');
-    els.permMode.title = MODE_HELP[mode];
+    els.permMode.title = modeHelp(mode);
   }
 
   els.workdirChip.addEventListener('click', () => {
@@ -702,8 +736,11 @@
     if (
       mode === 'bypass' &&
       !window.confirm(
-        'Bypass Permission membuat agen menjalankan SEMUA aksi tanpa bertanya, termasuk menghapus file dan perintah berbahaya lainnya.\n\n' +
-          'Pertanyaan pilihan dari agen tetap harus Anda jawab sendiri.\n\nLanjutkan?',
+        [
+          t('Bypass Permission membuat agen menjalankan SEMUA aksi tanpa bertanya, termasuk menghapus file dan perintah berbahaya lainnya.'),
+          t('Pertanyaan pilihan dari agen tetap harus Anda jawab sendiri.'),
+          t('Lanjutkan?'),
+        ].join('\n\n'),
       )
     ) {
       renderTopbar();
@@ -716,7 +753,7 @@
       state.settings = await api.setSettings({ permissionMode: mode });
     }
     renderTopbar();
-    toast(MODE_HELP[mode]);
+    toast(modeHelp(mode));
   });
 
   /* ---------------- composer ---------------- */
@@ -730,25 +767,25 @@
     const running = isRunning();
     els.sendBtn.innerHTML = running ? I.stop : I.send;
     els.sendBtn.classList.toggle('stop', running);
-    els.sendBtn.title = running ? 'Hentikan agen' : 'Kirim (Enter)';
-    els.input.placeholder = running ? 'Agen sedang bekerja… tekan tombol stop untuk menghentikan' : 'Minta agen melakukan sesuatu…';
+    els.sendBtn.title = running ? t('Hentikan agen') : t('Kirim (Enter)');
+    els.input.placeholder = running ? t('Agen sedang bekerja… tekan tombol stop untuk menghentikan') : t('Minta agen melakukan sesuatu…');
     renderModelBtn();
     renderUsage();
   }
 
   function renderUsage() {
     const u = state.current && state.current.usage;
-    els.usage.textContent = u ? `↑${fmtK(u.prompt_tokens)} ↓${fmtK(u.completion_tokens)} token` : '';
+    els.usage.textContent = u ? t('↑{up} ↓{down} token', { up: fmtK(u.prompt_tokens), down: fmtK(u.completion_tokens) }) : '';
   }
 
   function badgesHtml(m) {
     if (!m) return '';
-    let b = m.tools ? '<span class="badge tools">Alat</span>' : '<span class="badge text">Mode teks</span>';
-    if (m.vision) b += '<span class="badge vision">Gambar</span>';
-    if (m.reasoning) b += '<span class="badge reason">Nalar</span>';
-    if (m.code) b += '<span class="badge">Kode</span>';
+    let b = m.tools ? `<span class="badge tools">${t('Alat')}</span>` : `<span class="badge text">${t('Mode teks')}</span>`;
+    if (m.vision) b += `<span class="badge vision">${t('Gambar')}</span>`;
+    if (m.reasoning) b += `<span class="badge reason">${t('Nalar')}</span>`;
+    if (m.code) b += `<span class="badge">${t('Kode')}</span>`;
     if (m.beta) b += '<span class="badge">Beta</span>';
-    if (m.deprecated) b += '<span class="badge text">Akan dihapus</span>';
+    if (m.deprecated) b += `<span class="badge text">${t('Akan dihapus')}</span>`;
     return `<span class="badges">${b}</span>`;
   }
 
@@ -756,11 +793,11 @@
     const id = currentModelId();
     const m = findModel(id);
     els.modelBtn.classList.toggle('empty', !id);
-    els.modelBtn.innerHTML = `${I.chip}<span class="mn">${esc(m ? m.name : id || 'Pilih model')}</span>${m ? badgesHtml({ tools: m.tools }) : ''}${I.chevronDown}`;
-    els.modelBtn.title = id ? `Model: ${id}` : 'Pilih model Venice';
+    els.modelBtn.innerHTML = `${I.chip}<span class="mn">${esc(m ? m.name : id || t('Pilih model'))}</span>${m ? badgesHtml({ tools: m.tools }) : ''}${I.chevronDown}`;
+    els.modelBtn.title = id ? `Model: ${id}` : t('Pilih model Venice');
     const textMode = state.settings.toolMode === 'text' || (state.settings.toolMode !== 'native' && m && !m.tools);
     els.modeNote.hidden = !textMode;
-    els.modeNote.textContent = textMode ? 'alat via mode teks' : '';
+    els.modeNote.textContent = textMode ? t('alat via mode teks') : '';
   }
 
   async function send() {
@@ -771,20 +808,20 @@
     const text = els.input.value.trim();
     if (!text) return;
     if (!state.settings.hasApiKey) {
-      toast('Masukkan API key Venice dulu di Pengaturan.', true);
+      toast(t('Masukkan API key Venice dulu di Pengaturan.'), true);
       openSettings();
       return;
     }
     let s = state.current;
     if (!s) {
       if (!state.draftWorkdir) {
-        toast('Pilih folder kerja dulu.');
+        toast(t('Pilih folder kerja dulu.'));
         pickDraftFolder();
         return;
       }
       const model = currentModelId();
       if (!model) {
-        toast('Pilih model dulu.');
+        toast(t('Pilih model dulu.'));
         openModelPicker();
         return;
       }
@@ -799,7 +836,7 @@
       renderAll();
     }
     if (!s.model) {
-      toast('Pilih model dulu.');
+      toast(t('Pilih model dulu.'));
       openModelPicker();
       return;
     }
@@ -820,7 +857,7 @@
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       if (isRunning()) {
-        toast('Agen masih bekerja. Tunggu selesai atau tekan tombol stop.');
+        toast(t('Agen masih bekerja. Tunggu selesai atau tekan tombol stop.'));
         return;
       }
       send();
@@ -840,7 +877,7 @@
   async function openSession(id) {
     const s = await api.getSession(id);
     if (!s) {
-      toast('Sesi tidak ditemukan.', true);
+      toast(t('Sesi tidak ditemukan.'), true);
       await refreshSessions();
       return;
     }
@@ -911,11 +948,11 @@
   function renderModelList() {
     if (els.popover.hidden) return;
     if (!state.settings.hasApiKey) {
-      els.modelList.innerHTML = `<div class="m-empty">Masukkan API key Venice untuk melihat daftar model.<br><button class="btn small primary" type="button" data-mact="settings">Buka Pengaturan</button></div>`;
+      els.modelList.innerHTML = `<div class="m-empty">${t('Masukkan API key Venice untuk melihat daftar model.')}<br><button class="btn small primary" type="button" data-mact="settings">${t('Buka Pengaturan')}</button></div>`;
       return;
     }
     if (state.modelsLoading && !state.models.length) {
-      els.modelList.innerHTML = '<div class="m-empty"><span class="spinner" style="display:inline-block"></span> Memuat model…</div>';
+      els.modelList.innerHTML = `<div class="m-empty"><span class="spinner" style="display:inline-block"></span> ${t('Memuat model…')}</div>`;
       return;
     }
     let html = '';
@@ -925,13 +962,13 @@
     if (state.modelKb >= list.length) state.modelKb = list.length - 1;
     html += list
       .map((m, i) => {
-        const ctx = m.context ? `${Math.round(m.context / 1000)}K konteks` : '';
+        const ctx = m.context ? t('{n}K konteks', { n: Math.round(m.context / 1000) }) : '';
         return `<button class="m-row${m.id === sel ? ' sel' : ''}${i === state.modelKb ? ' kb' : ''}" type="button" data-model="${esc(m.id)}">
           <div class="m-top"><span class="m-name">${esc(m.name)}</span>${badgesHtml(m)}<span class="m-ctx">${ctx}</span></div>
           <div class="m-id">${esc(m.id)}</div></button>`;
       })
       .join('');
-    if (!list.length && !state.modelsError) html += '<div class="m-empty">Tidak ada model yang cocok.</div>';
+    if (!list.length && !state.modelsError) html += `<div class="m-empty">${t('Tidak ada model yang cocok.')}</div>`;
     els.modelList.innerHTML = html;
     const kb = $('.m-row.kb', els.modelList);
     if (kb) kb.scrollIntoView({ block: 'nearest' });
@@ -966,7 +1003,7 @@
     state.settings = await api.setSettings({ defaultModel: id });
     renderModelBtn();
     const m = findModel(id);
-    toast(`Model: ${m ? m.name : id}${m && !m.tools ? ' (mode alat berbasis teks)' : ''}`);
+    toast(`Model: ${m ? m.name : id}${m && !m.tools ? t(' (mode alat berbasis teks)') : ''}`);
     els.input.focus();
   }
 
@@ -1030,39 +1067,40 @@
     const parts = [];
     if (b.usd !== null) parts.push(`USD ${money(b.usd)}`);
     if (b.diem !== null && (b.diem || b.diemAllocation)) parts.push(`DIEM ${plain(b.diem)}${b.diemAllocation ? `/${plain(b.diemAllocation)}` : ''}`);
-    if (hasCredits) parts.push(`Kredit ${money(credits)}`);
+    if (hasCredits) parts.push(t('Kredit {amount}', { amount: money(credits) }));
 
     if (b.status === 'empty') {
       return {
-        amount: 'Saldo habis',
-        detail: b.source === 'endpoint' ? parts.join(' · ') || 'Isi saldo di venice.ai' : 'Isi saldo, lalu kirim pesan lagi',
-        title: 'Venice menolak permintaan karena saldo atau kredit API tidak cukup (402). Klik ikon panah untuk mengisi saldo di venice.ai.',
+        amount: t('Saldo habis'),
+        detail: b.source === 'endpoint' ? parts.join(' · ') || t('Isi saldo di venice.ai') : t('Isi saldo, lalu kirim pesan lagi'),
+        title: t('Venice menolak permintaan karena saldo atau kredit API tidak cukup (402). Klik ikon panah untuk mengisi saldo di venice.ai.'),
       };
     }
     if (b.status === 'ok' && b.source === 'endpoint') {
       return {
         amount: b.total !== null ? money(b.total) : '–',
         detail: parts.join(' · '),
-        title: 'Rincian dari Venice (Admin API key).',
+        title: t('Rincian dari Venice (Admin API key).'),
       };
     }
     if (b.status === 'ok') {
       const total = (b.usd || 0) + (b.diem || 0);
       return {
         amount: money(total),
-        detail: `USD + DIEM, per permintaan terakhir${b.diem ? ` · DIEM ${plain(b.diem)}` : ''}`,
-        title:
-          'Saldo USD dan DIEM sebelum permintaan terakhir ke model, dibaca dari jawaban Venice.\n' +
-          'Kredit bulanan langganan tidak terlihat dengan API key biasa. Untuk rincian lengkap, pakai Admin API key.',
+        detail: `${t('USD + DIEM, per permintaan terakhir')}${b.diem ? ` · DIEM ${plain(b.diem)}` : ''}`,
+        title: [
+          t('Saldo USD dan DIEM sebelum permintaan terakhir ke model, dibaca dari jawaban Venice.'),
+          t('Kredit bulanan langganan tidak terlihat dengan API key biasa. Untuk rincian lengkap, pakai Admin API key.'),
+        ].join('\n'),
       };
     }
     if (b.status === 'error') {
-      return { amount: 'Gagal memuat', detail: (b.error || '').slice(0, 80), title: b.error || '', dim: true };
+      return { amount: t('Gagal memuat'), detail: (b.error || '').slice(0, 80), title: b.error || '', dim: true };
     }
     return {
-      amount: 'Belum diketahui',
-      detail: 'Terlihat setelah agen memanggil model',
-      title: 'Venice hanya memberi rincian saldo untuk Admin API key. Dengan API key biasa, saldo dibaca dari jawaban model setiap kali agen bekerja.',
+      amount: t('Belum diketahui'),
+      detail: t('Terlihat setelah agen memanggil model'),
+      title: t('Venice hanya memberi rincian saldo untuk Admin API key. Dengan API key biasa, saldo dibaca dari jawaban model setiap kali agen bekerja.'),
       dim: true,
     };
   }
@@ -1079,7 +1117,7 @@
     els.balanceAmount.textContent = v.amount;
     els.balanceAmount.classList.toggle('dim', !!v.dim);
     els.balanceDetail.textContent = v.detail;
-    els.balance.title = `${v.title}${b.at ? `\nDiperbarui ${timeAgo(b.at)}.` : ''}`;
+    els.balance.title = `${v.title}${b.at ? `\n${t('Diperbarui {when}.', { when: timeAgo(b.at) })}` : ''}`;
     els.balanceRefresh.classList.toggle('spin', state.balanceLoading);
   }
 
@@ -1103,7 +1141,7 @@
   els.balanceRefresh.addEventListener('click', async () => {
     const b = await loadBalance(true);
     if (b && b.adminRequired && b.source !== 'endpoint') {
-      toast('Rincian saldo hanya tersedia untuk Admin API key. Dengan key biasa, saldo diperbarui setiap kali agen memanggil model.');
+      toast(t('Rincian saldo hanya tersedia untuk Admin API key. Dengan key biasa, saldo diperbarui setiap kali agen memanggil model.'));
     }
   });
   $('#balance-topup').addEventListener('click', () => api.openExternal(TOPUP_URL));
@@ -1124,7 +1162,7 @@
       return;
     }
     els.banner.hidden = false;
-    els.banner.innerHTML = `${I.key}<span>API key Venice belum diatur. Anda bisa memasukkannya kapan saja; tanpa key, agen belum bisa bekerja.</span><button class="btn small primary" type="button">Atur API key</button>`;
+    els.banner.innerHTML = `${I.key}<span>${t('API key Venice belum diatur. Anda bisa memasukkannya kapan saja; tanpa key, agen belum bisa bekerja.')}</span><button class="btn small primary" type="button">${t('Atur API key')}</button>`;
     $('button', els.banner).onclick = openSettings;
   }
 
@@ -1138,8 +1176,9 @@
     clearKey = false;
     f('set-apikey').value = '';
     f('set-apikey').type = 'password';
-    f('set-apikey').placeholder = s.hasApiKey ? `Tersimpan (${s.apiKeyPreview}). Kosongkan jika tidak diganti.` : 'Tempel API key Venice di sini';
+    f('set-apikey').placeholder = s.hasApiKey ? t('Tersimpan ({preview}). Kosongkan jika tidak diganti.', { preview: s.apiKeyPreview }) : t('Tempel API key Venice di sini');
     setKeyStatus();
+    f('set-language').value = s.language === 'en' ? 'en' : 'id';
     f('set-baseurl').value = s.baseUrl || '';
     f('set-perm').value = normMode(s.permissionMode);
     f('set-toolmode').value = s.toolMode || 'auto';
@@ -1164,19 +1203,22 @@
     const el = f('set-apikey-status');
     el.className = 'muted';
     if (clearKey) {
-      el.textContent = 'API key akan dihapus saat Anda menekan Simpan.';
+      el.textContent = t('API key akan dihapus saat Anda menekan Simpan.');
       el.className = 'bad';
     } else if (s.hasApiKey) {
       el.textContent = s.apiKeyFromEnv
-        ? 'Memakai VENICE_API_KEY dari environment variable.'
-        : `Key tersimpan di komputer ini${s.keyEncrypted ? ' (terenkripsi oleh Windows)' : ''}.`;
+        ? t('Memakai VENICE_API_KEY dari environment variable.')
+        : s.keyEncrypted
+          ? t('Key tersimpan di komputer ini (terenkripsi oleh Windows).')
+          : t('Key tersimpan di komputer ini.');
     } else {
-      el.textContent = 'Belum ada API key. Dapatkan di venice.ai → Settings → API. Bisa diisi kapan saja.';
+      el.textContent = t('Belum ada API key. Dapatkan di venice.ai → Settings → API. Bisa diisi kapan saja.');
     }
   }
 
   function collectSettings() {
     const out = {
+      language: f('set-language').value,
       baseUrl: f('set-baseurl').value.trim() || 'https://api.venice.ai/api/v1',
       permissionMode: f('set-perm').value,
       toolMode: f('set-toolmode').value,
@@ -1201,10 +1243,16 @@
   async function saveSettings({ close }) {
     const partial = collectSettings();
     const keyChanged = 'apiKey' in partial || partial.baseUrl !== state.settings.baseUrl;
+    const langChanged = partial.language !== state.settings.language;
     state.settings = await api.setSettings(partial);
+    if (close && langChanged) {
+      // Every piece of text is rebuilt in the new language.
+      window.location.reload();
+      return keyChanged;
+    }
     clearKey = false;
     f('set-apikey').value = '';
-    f('set-apikey').placeholder = state.settings.hasApiKey ? `Tersimpan (${state.settings.apiKeyPreview}). Kosongkan jika tidak diganti.` : 'Tempel API key Venice di sini';
+    f('set-apikey').placeholder = state.settings.hasApiKey ? t('Tersimpan ({preview}). Kosongkan jika tidak diganti.', { preview: state.settings.apiKeyPreview }) : t('Tempel API key Venice di sini');
     setKeyStatus();
     renderBanner();
     renderTopbar();
@@ -1215,7 +1263,7 @@
     }
     if (close) {
       els.modal.hidden = true;
-      toast('Pengaturan disimpan.');
+      toast(t('Pengaturan disimpan.'));
       if (keyChanged) loadModels(true);
       else renderModelBtn();
     }
@@ -1225,7 +1273,7 @@
   f('set-apikey-show').addEventListener('click', () => {
     const i = f('set-apikey');
     i.type = i.type === 'password' ? 'text' : 'password';
-    f('set-apikey-show').textContent = i.type === 'password' ? 'Lihat' : 'Sembunyikan';
+    f('set-apikey-show').textContent = i.type === 'password' ? t('Lihat') : t('Sembunyikan');
   });
   f('set-apikey-clear').addEventListener('click', () => {
     f('set-apikey').value = '';
@@ -1239,11 +1287,11 @@
   f('set-test').addEventListener('click', async () => {
     const out = f('set-test-result');
     out.className = 'muted';
-    out.textContent = 'Menghubungi Venice…';
+    out.textContent = t('Menghubungi Venice…');
     await saveSettings({ close: false });
     if (!state.settings.hasApiKey) {
       out.className = 'bad';
-      out.textContent = 'Isi API key dulu.';
+      out.textContent = t('Isi API key dulu.');
       return;
     }
     const r = await api.listModels({ force: true });
@@ -1255,19 +1303,19 @@
     } else {
       const tools = state.models.filter((m) => m.tools).length;
       out.className = 'ok';
-      out.textContent = `Terhubung. ${state.models.length} model teks, ${tools} mendukung tool calling bawaan.`;
+      out.textContent = t('Terhubung. {n} model teks, {tools} mendukung tool calling bawaan.', { n: state.models.length, tools });
       if (!state.settings.defaultModel && state.models.length) {
         state.settings = await api.setSettings({ defaultModel: pickDefaultModel(state.models) });
       }
       const b = await loadBalance(false);
       if (b && b.source === 'endpoint') {
-        out.textContent += b.status === 'empty' ? ' Saldo API habis.' : ` Saldo API: ${money(b.total || 0)}.`;
+        out.textContent += ` ${b.status === 'empty' ? t('Saldo API habis.') : t('Saldo API: {amount}.', { amount: money(b.total || 0) })}`;
         if (b.status === 'empty') out.className = 'bad';
       } else if (b && b.status === 'empty') {
-        out.textContent += ' Saldo API habis.';
+        out.textContent += ` ${t('Saldo API habis.')}`;
         out.className = 'bad';
       } else if (b && b.adminRequired) {
-        out.textContent += ' Saldo terlihat setelah agen memanggil model (rincian lengkap butuh Admin API key).';
+        out.textContent += ` ${t('Saldo terlihat setelah agen memanggil model (rincian lengkap butuh Admin API key).')}`;
       }
     }
     renderModelBtn();
@@ -1298,8 +1346,10 @@
   /* ---------------- start ---------------- */
 
   async function init() {
-    fillIcons();
     state.settings = await api.getSettings();
+    window.I18n.setLang(state.settings.language);
+    translateDom();
+    fillIcons();
     state.draftWorkdir = state.settings.lastWorkdir || '';
     await refreshSessions();
     renderAll();
@@ -1309,7 +1359,7 @@
       loadBalance(false);
     }
     api.appInfo().then((info) => {
-      $('#app-info').textContent = `Versi ${info.version} · data: ${info.userData}`;
+      $('#app-info').textContent = t('Versi {v} · data: {dir}', { v: info.version, dir: info.userData });
     });
     setInterval(() => {
       if (!document.querySelector('.s-rename')) renderSessionList();

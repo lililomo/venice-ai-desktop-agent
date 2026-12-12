@@ -3,6 +3,7 @@
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const { t } = require('../shared/i18n');
 
 function newId(prefix = '') {
   return prefix + crypto.randomBytes(6).toString('hex');
@@ -11,7 +12,7 @@ function newId(prefix = '') {
 /** Resolve a path the model gave us against the session's working folder. */
 function resolvePath(p, workdir) {
   if (p === undefined || p === null || String(p).trim() === '') {
-    throw new Error('Parameter "path" wajib diisi.');
+    throw new Error(t('Parameter "{name}" wajib diisi.', { name: 'path' }));
   }
   let s = String(p).trim().replace(/^["']|["']$/g, '');
   if (s === '~' || s.startsWith('~/') || s.startsWith('~\\')) s = path.join(os.homedir(), s.slice(1));
@@ -36,13 +37,13 @@ function truncateMiddle(text, max) {
   const head = Math.floor(max * 0.6);
   const tail = max - head;
   const cut = text.length - head - tail;
-  return `${text.slice(0, head)}\n\n... [${cut} karakter dipotong] ...\n\n${text.slice(text.length - tail)}`;
+  return `${text.slice(0, head)}\n\n... [${t('{n} karakter dipotong', { n: cut })}] ...\n\n${text.slice(text.length - tail)}`;
 }
 
 function truncateEnd(text, max) {
   if (typeof text !== 'string') text = String(text ?? '');
   if (text.length <= max) return text;
-  return `${text.slice(0, max)}\n... [${text.length - max} karakter dipotong]`;
+  return `${text.slice(0, max)}\n... [${t('{n} karakter dipotong', { n: text.length - max })}]`;
 }
 
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)/g;
@@ -101,7 +102,7 @@ function sleep(ms, signal) {
 }
 
 function abortError() {
-  const e = new Error('Dibatalkan');
+  const e = new Error(t('Dibatalkan'));
   e.name = 'AbortError';
   return e;
 }

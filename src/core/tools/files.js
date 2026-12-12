@@ -5,6 +5,7 @@ const fsp = fs.promises;
 const path = require('path');
 const fg = require('fast-glob');
 const { resolvePath, relDisplay, formatBytes, truncateEnd } = require('../util');
+const { t } = require('../../shared/i18n');
 
 const DEFAULT_IGNORE = ['**/node_modules/**', '**/.git/**', '**/dist/**', '**/build/**', '**/.next/**', '**/__pycache__/**', '**/.venv/**', '**/venv/**'];
 const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
@@ -19,7 +20,7 @@ async function statOrThrow(full, shown) {
   try {
     return await fsp.stat(full);
   } catch {
-    throw new Error(`Tidak ditemukan: ${shown}`);
+    throw new Error(t('Tidak ditemukan: {path}', { path: shown }));
   }
 }
 
@@ -30,7 +31,9 @@ function toGlob(p) {
 const readFile = {
   name: 'read_file',
   kind: 'read',
-  label: 'Baca file',
+  get label() {
+    return t('Baca file');
+  },
   description:
     'Read a text file and return it with line numbers. Use offset/limit for large files. ' +
     'Image files are returned as images when the model supports vision.',
@@ -49,21 +52,23 @@ const readFile = {
     const full = resolvePath(args.path, ctx.workdir);
     const shown = relDisplay(full, ctx.workdir);
     const st = await statOrThrow(full, shown);
-    if (st.isDirectory()) throw new Error(`${shown} adalah folder. Gunakan list_files.`);
+    if (st.isDirectory()) throw new Error(t('{path} adalah folder. Gunakan list_files.', { path: shown }));
 
     const ext = path.extname(full).toLowerCase();
     if (IMAGE_TYPES[ext]) {
-      if (st.size > 5 * 1024 * 1024) return { output: `Gambar ${shown} terlalu besar (${formatBytes(st.size)}).` };
+      if (st.size > 5 * 1024 * 1024) return { output: t('Gambar {path} terlalu besar ({size}).', { path: shown, size: formatBytes(st.size) }) };
       const base64 = (await fsp.readFile(full)).toString('base64');
       return {
-        output: `Gambar ${shown} (${formatBytes(st.size)}).` + (ctx.model?.vision ? '' : ' Model ini tidak mendukung gambar, jadi isinya tidak bisa dilihat.'),
+        output:
+          t('Gambar {path} ({size}).', { path: shown, size: formatBytes(st.size) }) +
+          (ctx.model?.vision ? '' : ` ${t('Model ini tidak mendukung gambar, jadi isinya tidak bisa dilihat.')}`),
         image: { base64, mime: IMAGE_TYPES[ext] },
       };
     }
-    if (st.size > 25 * 1024 * 1024) throw new Error(`${shown} terlalu besar (${formatBytes(st.size)}). Gunakan search_files atau run_command untuk melihat sebagian.`);
+    if (st.size > 25 * 1024 * 1024) throw new Error(t('{path} terlalu besar ({size}). Gunakan search_files atau run_command untuk melihat sebagian.', { path: shown, size: formatBytes(st.size) }));
 
     const buf = await fsp.readFile(full);
-    if (looksBinary(buf)) return { output: `${shown} adalah file biner (${formatBytes(st.size)}), tidak bisa dibaca sebagai teks.` };
+    if (looksBinary(buf)) return { output: t('{path} adalah file biner ({size}), tidak bisa dibaca sebagai teks.', { path: shown, size: formatBytes(st.size) }) };
 
     const text = buf.toString('utf8').replace(/^﻿/, '');
     const lines = text.split(/\r?\n/);
@@ -73,11 +78,14 @@ const readFile = {
     const slice = lines.slice(start - 1, start - 1 + limit);
     const width = String(start + slice.length).length;
     let body = slice
-      .map((l, i) => `${String(start + i).padStart(width, ' ')}\t${l.length > 2000 ? l.slice(0, 2000) + ' …[baris dipotong]' : l}`)
+      .map((l, i) => `${String(start + i).padStart(width, ' ')}\t${l.length > 2000 ? `${l.slice(0, 2000)} ${t('…[baris dipotong]')}` : l}`)
       .join('\n');
-    if (!text.length) body = '(file kosong)';
+    if (!text.length) body = t('(file kosong)');
     const end = start + slice.length - 1;
-    const header = start > 1 || end < lines.length ? `[${shown}: baris ${start}-${end} dari ${lines.length}]\n` : `[${shown}: ${lines.length} baris]\n`;
+    const header =
+      start > 1 || end < lines.length
+        ? `${t('[{path}: baris {start}-{end} dari {total}]', { path: shown, start, end, total: lines.length })}\n`
+        : `${t('[{path}: {n} baris]', { path: shown, n: lines.length })}\n`;
     return { output: header + truncateEnd(body, 100000) };
   },
 };
@@ -85,7 +93,9 @@ const readFile = {
 const writeFile = {
   name: 'write_file',
   kind: 'edit',
-  label: 'Tulis file',
+  get label() {
+    return t('Tulis file');
+  },
   description: 'Create a new file or completely overwrite an existing one. Parent folders are created automatically. Prefer edit_file for small changes to existing files.',
   parameters: {
     type: 'object',
@@ -98,22 +108,24 @@ const writeFile = {
   paths: (a, workdir) => [resolvePath(a.path, workdir)],
   summarize: (a) => String(a.path || ''),
   async execute(args, ctx) {
-    if (typeof args.content !== 'string') throw new Error('Parameter "content" wajib berupa teks.');
+    if (typeof args.content !== 'string') throw new Error(t('Parameter "{name}" wajib berupa teks.', { name: 'content' }));
     const full = resolvePath(args.path, ctx.workdir);
     const shown = relDisplay(full, ctx.workdir);
-    let existed = false;
+    let st = null;
     try {
-      const st = await fsp.stat(full);
-      if (st.isDirectory()) throw new Error(`${shown} adalah folder.`);
-      existed = true;
-    } catch (e) {
-      if (e.message.includes('folder')) throw e;
+      st = await fsp.stat(full);
+    } catch {
+      /* a new file */
     }
+    if (st && st.isDirectory()) throw new Error(t('{path} adalah folder.', { path: shown }));
+    const existed = !!st;
     await fsp.mkdir(path.dirname(full), { recursive: true });
     await fsp.writeFile(full, args.content, 'utf8');
     const lineCount = args.content ? args.content.split(/\r?\n/).length : 0;
     return {
-      output: `${existed ? 'Menimpa' : 'Membuat'} ${shown} (${lineCount} baris, ${formatBytes(Buffer.byteLength(args.content))}).`,
+      output: existed
+        ? t('Menimpa {path} ({lines} baris, {size}).', { path: shown, lines: lineCount, size: formatBytes(Buffer.byteLength(args.content)) })
+        : t('Membuat {path} ({lines} baris, {size}).', { path: shown, lines: lineCount, size: formatBytes(Buffer.byteLength(args.content)) }),
       display: { kind: 'write', path: shown, existed, preview: args.content.split(/\r?\n/).slice(0, 60).join('\n'), lines: lineCount },
     };
   },
@@ -133,7 +145,9 @@ function countOccurrences(hay, needle) {
 const editFile = {
   name: 'edit_file',
   kind: 'edit',
-  label: 'Edit file',
+  get label() {
+    return t('Edit file');
+  },
   description:
     'Replace an exact piece of text in a file. old_string must match the file exactly (including indentation) ' +
     'and must be unique unless replace_all is true. Read the file first.',
@@ -153,10 +167,10 @@ const editFile = {
     const full = resolvePath(args.path, ctx.workdir);
     const shown = relDisplay(full, ctx.workdir);
     if (typeof args.old_string !== 'string' || typeof args.new_string !== 'string') {
-      throw new Error('old_string dan new_string wajib berupa teks.');
+      throw new Error(t('old_string dan new_string wajib berupa teks.'));
     }
-    if (!args.old_string) throw new Error('old_string tidak boleh kosong. Untuk file baru gunakan write_file.');
-    if (args.old_string === args.new_string) throw new Error('old_string dan new_string sama; tidak ada yang diubah.');
+    if (!args.old_string) throw new Error(t('old_string tidak boleh kosong. Untuk file baru gunakan write_file.'));
+    if (args.old_string === args.new_string) throw new Error(t('old_string dan new_string sama; tidak ada yang diubah.'));
     await statOrThrow(full, shown);
     const content = (await fsp.readFile(full, 'utf8'));
 
@@ -168,17 +182,17 @@ const editFile = {
     }
     const count = countOccurrences(content, oldS);
     if (count === 0) {
-      throw new Error(`old_string tidak ditemukan di ${shown}. Baca ulang file dan salin teksnya persis (termasuk spasi/indentasi).`);
+      throw new Error(t('old_string tidak ditemukan di {path}. Baca ulang file dan salin teksnya persis (termasuk spasi/indentasi).', { path: shown }));
     }
     if (count > 1 && !args.replace_all) {
-      throw new Error(`old_string muncul ${count} kali di ${shown}. Tambahkan konteks agar unik, atau set replace_all=true.`);
+      throw new Error(t('old_string muncul {count} kali di {path}. Tambahkan konteks agar unik, atau set replace_all=true.', { count, path: shown }));
     }
     const idx = content.indexOf(oldS);
     const updated = args.replace_all ? content.split(oldS).join(newS) : content.slice(0, idx) + newS + content.slice(idx + oldS.length);
     await fsp.writeFile(full, updated, 'utf8');
     const line = content.slice(0, idx).split('\n').length;
     return {
-      output: `Mengedit ${shown}: ${args.replace_all ? count : 1} penggantian (mulai baris ${line}).`,
+      output: t('Mengedit {path}: {count} penggantian (mulai baris {line}).', { path: shown, count: args.replace_all ? count : 1, line }),
       display: {
         kind: 'diff',
         path: shown,
@@ -193,7 +207,9 @@ const editFile = {
 const listFiles = {
   name: 'list_files',
   kind: 'read',
-  label: 'Daftar file',
+  get label() {
+    return t('Daftar file');
+  },
   description:
     'List files. Without pattern: list the entries of one folder. With a glob pattern (e.g. "**/*.ts", "src/**/*.css"): ' +
     'find matching files recursively. node_modules, .git, dist and build are skipped.',
@@ -205,12 +221,12 @@ const listFiles = {
     },
   },
   paths: (a, workdir) => [resolvePath(a.path || '.', workdir)],
-  summarize: (a) => [a.pattern, a.path].filter(Boolean).join(' di ') || '.',
+  summarize: (a) => (a.pattern && a.path ? t('{pattern} di {path}', { pattern: a.pattern, path: a.path }) : a.pattern || a.path || '.'),
   async execute(args, ctx) {
     const dir = resolvePath(args.path || '.', ctx.workdir);
     const shown = relDisplay(dir, ctx.workdir);
     const st = await statOrThrow(dir, shown);
-    if (!st.isDirectory()) throw new Error(`${shown} bukan folder.`);
+    if (!st.isDirectory()) throw new Error(t('{path} bukan folder.', { path: shown }));
 
     if (!args.pattern) {
       const entries = await fsp.readdir(dir, { withFileTypes: true });
@@ -228,8 +244,8 @@ const listFiles = {
           lines.push(`${e.name}${size ? `  (${size})` : ''}`);
         }
       }
-      if (entries.length > 500) lines.push(`... dan ${entries.length - 500} lainnya`);
-      return { output: `Isi ${shown} (${entries.length} entri):\n${lines.join('\n') || '(kosong)'}` };
+      if (entries.length > 500) lines.push(t('... dan {n} lainnya', { n: entries.length - 500 }));
+      return { output: `${t('Isi {path} ({n} entri):', { path: shown, n: entries.length })}\n${lines.join('\n') || t('(kosong)')}` };
     }
 
     const matches = await fg(toGlob(args.pattern), {
@@ -242,16 +258,18 @@ const listFiles = {
     });
     matches.sort();
     const shownList = matches.slice(0, 500);
-    let out = shownList.join('\n') || '(tidak ada file yang cocok)';
-    if (matches.length > 500) out += `\n... dan ${matches.length - 500} lainnya (persempit pola)`;
-    return { output: `${matches.length} file cocok dengan "${args.pattern}" di ${shown}:\n${out}` };
+    let out = shownList.join('\n') || t('(tidak ada file yang cocok)');
+    if (matches.length > 500) out += `\n${t('... dan {n} lainnya (persempit pola)', { n: matches.length - 500 })}`;
+    return { output: `${t('{n} file cocok dengan "{pattern}" di {path}:', { n: matches.length, pattern: args.pattern, path: shown })}\n${out}` };
   },
 };
 
 const searchFiles = {
   name: 'search_files',
   kind: 'read',
-  label: 'Cari di file',
+  get label() {
+    return t('Cari di file');
+  },
   description:
     'Search file contents with a regular expression (JavaScript syntax). Returns matching lines as path:line: text. ' +
     'Use glob to limit which files are searched (e.g. "**/*.py").',
@@ -270,7 +288,7 @@ const searchFiles = {
   summarize: (a) => `"${a.pattern}"${a.glob ? ` (${a.glob})` : ''}`,
   async execute(args, ctx) {
     const pattern = String(args.pattern || '');
-    if (!pattern) throw new Error('Parameter "pattern" wajib diisi.');
+    if (!pattern) throw new Error(t('Parameter "{name}" wajib diisi.', { name: 'pattern' }));
     const flags = args.ignore_case ? 'i' : '';
     let re;
     try {
@@ -328,9 +346,9 @@ const searchFiles = {
       if (hit) filesWithHits++;
       if (results.length >= max) break;
     }
-    if (!results.length) return { output: `Tidak ada hasil untuk /${pattern}/${flags} (${files.length} file diperiksa).` };
-    const more = results.length >= max ? `\n(dibatasi ${max} hasil; persempit pencarian untuk melihat lebih banyak)` : '';
-    return { output: `${results.length} baris cocok di ${filesWithHits} file:\n${results.join('\n')}${more}` };
+    if (!results.length) return { output: t('Tidak ada hasil untuk /{pattern}/{flags} ({n} file diperiksa).', { pattern, flags, n: files.length }) };
+    const more = results.length >= max ? `\n${t('(dibatasi {max} hasil; persempit pencarian untuk melihat lebih banyak)', { max })}` : '';
+    return { output: `${t('{n} baris cocok di {files} file:', { n: results.length, files: filesWithHits })}\n${results.join('\n')}${more}` };
   },
 };
 

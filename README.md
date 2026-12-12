@@ -6,9 +6,9 @@ It works especially well with Venice's **uncensored models** such as **DeepSeek 
 
 ![Venice Agent demo: DeepSeek V4.1 Flash Uncensored writes and runs a port scanner](docs/images/demo.gif)
 
-*Real recording, not a mock-up. DeepSeek V4.1 Flash Uncensored writes a multithreaded port scanner and asks before every write or command. When the script crashes, it reads the traceback, fixes its own two bugs, and runs the scanner against localhost until it works. Then it asks a multiple-choice question before adding a feature. The task part is sped up about 2.3×.*
+*Real recording, not a mock-up. DeepSeek V4.1 Flash Uncensored writes a multithreaded port scanner, asks before writing the file, and runs it against localhost. In a new session it gives a brutally honest review of its own code, then asks a multiple-choice question before adding a feature. Sped up 1.2× for the task and 4× for the review.*
 
-> **Note:** the app's interface is currently in Indonesian. The agent replies in whatever language you write in.
+The interface is available in **English** and **Indonesian** (Settings → Language). The agent replies in whatever language you write in.
 
 ## Why uncensored models?
 
@@ -39,8 +39,8 @@ An uncensored model makes the model more willing. It does **not** make the app l
 |---|---|
 | ![Model picker filtered to uncensored models](docs/images/model-picker.png) | ![Permission request before writing a file](docs/images/permission.png) |
 | **Model picker.** Search all Venice models. Badges show tool calling, vision, reasoning and code support, plus the context size. | **Manual mode.** The agent shows the full file before writing it. Allow once, allow for the session, or reject with a note. |
-| ![Finished task: scan results and the bugs the agent fixed](docs/images/task-done.png) | ![Brutally honest code review from the uncensored model](docs/images/honest-review.png) |
-| **Done.** The scan results, how to use the script, and the two bugs the agent hit and fixed along the way. | **Unfiltered review.** "No sugarcoating, no disclaimers" is taken literally. |
+| ![Finished task: scan results and usage](docs/images/task-done.png) | ![Brutally honest code review from the uncensored model](docs/images/honest-review.png) |
+| **Done.** The open ports it found, what they are, and how to use the script. | **Unfiltered review.** "No sugarcoating, no disclaimers" is taken literally. |
 
 ![The agent asks a multiple-choice question](docs/images/question.png)
 
@@ -52,11 +52,12 @@ An uncensored model makes the model more willing. It does **not** make the app l
 - **Files:** reads, creates and edits files (edits are shown as diffs), and searches file names and contents.
 - **Web:** fetches web pages.
 - **Browser:** drives Microsoft Edge or Chrome. It can read pages, click, type, select, scroll, take screenshots, manage tabs and run JavaScript.
-- **Every Venice text model:** models tagged **Alat** ("tools") use native tool calling. Other models still work through a text-based tool mode, where the agent writes `<tool_call>` blocks.
+- **Every Venice text model:** models tagged **Tools** use native tool calling. Other models still work through a text-based tool mode, where the agent writes `<tool_call>` blocks.
 - **Permission modes:** Manual, Auto and Bypass Permission, set per session (see below).
 - **Multiple-choice questions:** the `ask_user` tool lets the agent ask you to decide instead of guessing.
 - **Sessions:** saved history with automatic titles, token counts and a stop button.
 - **API balance:** your Venice balance is shown in the sidebar, with a button to open the top-up page.
+- **English or Indonesian interface:** switch in Settings; on first start the app follows your Windows language.
 - **Project instructions:** if the working folder has a `VENICE.md` or `AGENTS.md`, the agent reads it automatically.
 - **Resilient networking:** API calls go through Chromium's network stack, with up to 5 automatic retries on connection drops.
 
@@ -91,7 +92,7 @@ npm run dist
 
 ## API key and billing
 
-You don't need the key at install time. Open **Pengaturan** (Settings) at any time, paste a Venice API key (venice.ai → Settings → API), and click **Simpan & uji koneksi** (Save & test connection). The key is encrypted with Windows' `safeStorage` and stored in the app's data folder, never in your project folder. You can also set the `VENICE_API_KEY` environment variable.
+You don't need the key at install time. Open **Settings** at any time, paste a Venice API key (venice.ai → Settings → API), and click **Save & test connection**. The key is encrypted with Windows' `safeStorage` and stored in the app's data folder, never in your project folder. You can also set the `VENICE_API_KEY` environment variable.
 
 API usage is billed separately from the Venice chat subscription. You need API credit: a USD or crypto top-up, the API credits included in Venice Pro, or staked DIEM. A `402` error means your API balance is empty.
 
@@ -128,6 +129,7 @@ src/main/        Electron main process: window, IPC, settings and session storag
 src/core/        the agent: Venice API client, agent loop, prompt, permissions, text tool mode
 src/core/tools/  tools: shell.js, files.js, web.js, browser.js, ask.js
 src/renderer/    the interface (plain HTML/CSS/JS, no build step)
+src/shared/      translations: i18n.js plus the English dictionaries (Indonesian strings are the keys)
 test/            mock API server, unit/integration tests, UI test
 docs/images/     screenshots and demo used in this README
 ```

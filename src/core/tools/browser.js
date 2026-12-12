@@ -1,6 +1,7 @@
 'use strict';
 
 const { truncateEnd } = require('../util');
+const { t } = require('../../shared/i18n');
 
 let chromium = null;
 function getChromium() {
@@ -14,6 +15,8 @@ function getChromium() {
  */
 function pageSnapshotScript(opts) {
   const { maxElements, maxText } = opts;
+  // Runs in the page, so the translated words are passed in.
+  const words = opts.words || { checked: 'dicentang', unchecked: 'tidak dicentang', hidden: 'tersembunyi', disabled: 'nonaktif', offscreen: 'di luar layar' };
   document.querySelectorAll('[data-va-ref]').forEach((e) => e.removeAttribute('data-va-ref'));
   const selector = [
     'a[href]', 'button', 'input:not([type=hidden])', 'select', 'textarea', 'summary', 'label[for]',
@@ -51,8 +54,8 @@ function pageSnapshotScript(opts) {
     label = clean(label).slice(0, 80);
     let extra = '';
     if (tag === 'input' || tag === 'textarea') {
-      if (el.type === 'checkbox' || el.type === 'radio') extra += el.checked ? ' [dicentang]' : ' [tidak dicentang]';
-      else if (el.type === 'password') extra += el.value ? ' value=(tersembunyi)' : '';
+      if (el.type === 'checkbox' || el.type === 'radio') extra += el.checked ? ` [${words.checked}]` : ` [${words.unchecked}]`;
+      else if (el.type === 'password') extra += el.value ? ` value=(${words.hidden})` : '';
       else if (el.value) extra += ` value="${clean(el.value).slice(0, 60)}"`;
     }
     if (tag === 'select') {
@@ -63,9 +66,9 @@ function pageSnapshotScript(opts) {
       const href = el.getAttribute('href') || '';
       if (href && !href.startsWith('javascript:')) extra += ` -> ${href.slice(0, 100)}`;
     }
-    if (el.disabled) extra += ' (nonaktif)';
+    if (el.disabled) extra += ` (${words.disabled})`;
     const offscreen = r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw;
-    out.push(`[${n}] ${kind} "${label}"${extra}${offscreen ? ' (di luar layar)' : ''}`);
+    out.push(`[${n}] ${kind} "${label}"${extra}${offscreen ? ` (${words.offscreen})` : ''}`);
     if (n >= maxElements) break;
   }
   const text = clean(document.body ? document.body.innerText.replace(/\n{2,}/g, '\n') : '');
@@ -105,7 +108,7 @@ class BrowserManager {
         this.context = await getChromium().launchPersistentContext(this.profileDir, opts);
       } catch (e) {
         const which = s.browserPath || (opts.channel === 'chrome' ? 'Google Chrome' : 'Microsoft Edge');
-        throw new Error(`Gagal membuka browser (${which}): ${e.message.split('\n')[0]}. Cek pilihan browser di Pengaturan.`);
+        throw new Error(t('Gagal membuka browser ({browser}): {error}. Cek pilihan browser di Pengaturan.', { browser: which, error: e.message.split('\n')[0] }));
       }
       this.context.on('close', () => {
         this.context = null;
@@ -154,7 +157,7 @@ class BrowserManager {
   takeDialogs() {
     const d = this.dialogs;
     this.dialogs = [];
-    return d.length ? `\nDialog yang muncul (otomatis ditutup): ${d.join(' ; ')}` : '';
+    return d.length ? `\n${t('Dialog yang muncul (otomatis ditutup): {dialogs}', { dialogs: d.join(' ; ') })}` : '';
   }
 
   async close() {
@@ -170,22 +173,34 @@ async function settle(page) {
   await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
 }
 
+function snapshotWords() {
+  return {
+    checked: t('dicentang'),
+    unchecked: t('tidak dicentang'),
+    hidden: t('tersembunyi'),
+    disabled: t('nonaktif'),
+    offscreen: t('di luar layar'),
+  };
+}
+
 async function snapshot(page, { maxElements = 250, maxText = 12000 } = {}) {
+  const opts = { maxElements, maxText, words: snapshotWords() };
   try {
-    return await page.evaluate(pageSnapshotScript, { maxElements, maxText });
+    return await page.evaluate(pageSnapshotScript, opts);
   } catch (e) {
     // Navigation in progress; wait once and retry.
     await settle(page);
-    return page.evaluate(pageSnapshotScript, { maxElements, maxText });
+    return page.evaluate(pageSnapshotScript, opts);
   }
 }
 
 function formatSnapshot(s, { includeText = true } = {}) {
-  let out = `URL: ${s.url}\nJudul: ${s.title || '(tanpa judul)'}\nScroll: ${s.scroll}\n`;
+  let out = `URL: ${s.url}\n${t('Judul: {title}', { title: s.title || t('(tanpa judul)') })}\nScroll: ${s.scroll}\n`;
   if (includeText) {
-    out += `\n## Teks halaman${s.textLength > s.text.length ? ` (${s.text.length} dari ${s.textLength} karakter)` : ''}\n${s.text || '(kosong)'}\n`;
+    const count = s.textLength > s.text.length ? ` ${t('({shown} dari {total} karakter)', { shown: s.text.length, total: s.textLength })}` : '';
+    out += `\n${t('## Teks halaman')}${count}\n${s.text || t('(kosong)')}\n`;
   }
-  out += `\n## Elemen interaktif (pakai nomor ref untuk browser_click / browser_type)\n${s.elements.join('\n') || '(tidak ada)'}`;
+  out += `\n${t('## Elemen interaktif (pakai nomor ref untuk browser_click / browser_type)')}\n${s.elements.join('\n') || t('(tidak ada)')}`;
   return out;
 }
 
@@ -200,12 +215,13 @@ function locate(page, args) {
     return page.locator(`[data-va-ref="${String(args.ref).replace(/[^0-9]/g, '')}"]`);
   }
   if (args.selector) return page.locator(String(args.selector));
-  throw new Error('Berikan "ref" (nomor dari browser_snapshot) atau "selector".');
+  throw new Error(t('Berikan "ref" (nomor dari browser_snapshot) atau "selector".'));
 }
 
 async function mustExist(loc, args) {
   if ((await loc.count()) === 0) {
-    throw new Error(`Elemen ${args.ref !== undefined ? `ref ${args.ref}` : `"${args.selector}"`} tidak ditemukan. Ambil browser_snapshot baru (nomor ref berubah setelah halaman berubah).`);
+    const which = args.ref !== undefined ? `ref ${args.ref}` : `"${args.selector}"`;
+    throw new Error(t('Elemen {element} tidak ditemukan. Ambil browser_snapshot baru (nomor ref berubah setelah halaman berubah).', { element: which }));
   }
   return loc.first();
 }
@@ -217,7 +233,7 @@ const refParams = {
 
 function normalizeUrl(u) {
   const url = String(u || '').trim();
-  if (!url) throw new Error('Parameter "url" wajib diisi.');
+  if (!url) throw new Error(t('Parameter "{name}" wajib diisi.', { name: 'url' }));
   if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return url;
   if (/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?/i.test(url)) return 'http://' + url;
   return 'https://' + url;
@@ -227,7 +243,9 @@ const browserTools = [
   {
     name: 'browser_navigate',
     kind: 'browser-read',
-    label: 'Browser: buka',
+    get label() {
+      return t('Browser: buka');
+    },
     description: 'Open a URL in the agent\'s browser window (Microsoft Edge by default). Returns the page text and numbered interactive elements.',
     parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
     summarize: (a) => String(a.url || ''),
@@ -236,14 +254,16 @@ const browserTools = [
       const url = normalizeUrl(args.url);
       const res = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
       await settle(page);
-      const status = res ? `Status HTTP: ${res.status()}\n` : '';
+      const status = res ? `${t('Status HTTP: {status}', { status: res.status() })}\n` : '';
       return { output: status + formatSnapshot(await snapshot(page)) + ctx.browser.takeDialogs() };
     },
   },
   {
     name: 'browser_snapshot',
     kind: 'browser-read',
-    label: 'Browser: baca halaman',
+    get label() {
+      return t('Browser: baca halaman');
+    },
     description: 'Read the current page: URL, visible text and numbered interactive elements. Call again after the page changes.',
     parameters: { type: 'object', properties: {} },
     summarize: () => '',
@@ -255,7 +275,9 @@ const browserTools = [
   {
     name: 'browser_click',
     kind: 'browser-act',
-    label: 'Browser: klik',
+    get label() {
+      return t('Browser: klik');
+    },
     description: 'Click an element by its ref number from browser_snapshot (or a selector). Returns the updated element list.',
     parameters: {
       type: 'object',
@@ -270,15 +292,17 @@ const browserTools = [
       const newPage = await popup;
       if (newPage) {
         ctx.browser.active = newPage;
-        return { output: `Diklik; tab baru terbuka.\n${await briefState(newPage, ctx.browser)}` };
+        return { output: `${t('Diklik; tab baru terbuka.')}\n${await briefState(newPage, ctx.browser)}` };
       }
-      return { output: `Diklik.\n${await briefState(page, ctx.browser)}` };
+      return { output: `${t('Diklik.')}\n${await briefState(page, ctx.browser)}` };
     },
   },
   {
     name: 'browser_type',
     kind: 'browser-act',
-    label: 'Browser: ketik',
+    get label() {
+      return t('Browser: ketik');
+    },
     description: 'Type text into an input/textarea/contenteditable element (replaces its current value by default). Set submit=true to press Enter afterwards.',
     parameters: {
       type: 'object',
@@ -304,13 +328,15 @@ const browserTools = [
         await el.fill(text, { timeout: 10000 });
       }
       if (args.submit) await el.press('Enter');
-      return { output: `Teks diketik${args.submit ? ' lalu Enter' : ''}.\n${await briefState(page, ctx.browser)}` };
+      return { output: `${args.submit ? t('Teks diketik lalu Enter.') : t('Teks diketik.')}\n${await briefState(page, ctx.browser)}` };
     },
   },
   {
     name: 'browser_select',
     kind: 'browser-act',
-    label: 'Browser: pilih opsi',
+    get label() {
+      return t('Browser: pilih opsi');
+    },
     description: 'Choose an option in a <select> dropdown by its visible text or value.',
     parameters: { type: 'object', properties: { ...refParams, option: { type: 'string' } }, required: ['option'] },
     summarize: (a) => `ref ${a.ref ?? a.selector}: ${a.option}`,
@@ -319,32 +345,36 @@ const browserTools = [
       const el = await mustExist(locate(page, args), args);
       const opt = String(args.option);
       await el.selectOption({ label: opt }, { timeout: 5000 }).catch(() => el.selectOption(opt, { timeout: 5000 }));
-      return { output: `Opsi "${opt}" dipilih.\n${await briefState(page, ctx.browser)}` };
+      return { output: `${t('Opsi "{option}" dipilih.', { option: opt })}\n${await briefState(page, ctx.browser)}` };
     },
   },
   {
     name: 'browser_press_key',
     kind: 'browser-act',
-    label: 'Browser: tombol',
+    get label() {
+      return t('Browser: tombol');
+    },
     description: 'Press a keyboard key or shortcut in the page, e.g. "Enter", "Escape", "Tab", "ArrowDown", "Control+A".',
     parameters: { type: 'object', properties: { key: { type: 'string' } }, required: ['key'] },
     summarize: (a) => String(a.key || ''),
     async execute(args, ctx) {
       const page = await ctx.browser.page();
       await page.keyboard.press(String(args.key));
-      return { output: `Tombol ${args.key} ditekan.\n${await briefState(page, ctx.browser)}` };
+      return { output: `${t('Tombol {key} ditekan.', { key: args.key })}\n${await briefState(page, ctx.browser)}` };
     },
   },
   {
     name: 'browser_scroll',
     kind: 'browser-read',
-    label: 'Browser: gulir',
+    get label() {
+      return t('Browser: gulir');
+    },
     description: 'Scroll the page up or down (amount in screens, default 1), or scroll an element into view with ref.',
     parameters: {
       type: 'object',
       properties: { direction: { type: 'string', enum: ['up', 'down'] }, amount: { type: 'number' }, ref: { type: 'number' } },
     },
-    summarize: (a) => (a.ref !== undefined ? `ke ref ${a.ref}` : `${a.direction || 'down'} ${a.amount || 1}`),
+    summarize: (a) => (a.ref !== undefined ? t('ke ref {ref}', { ref: a.ref }) : `${a.direction || 'down'} ${a.amount || 1}`),
     async execute(args, ctx) {
       const page = await ctx.browser.page();
       if (args.ref !== undefined) {
@@ -362,7 +392,9 @@ const browserTools = [
   {
     name: 'browser_back',
     kind: 'browser-read',
-    label: 'Browser: kembali',
+    get label() {
+      return t('Browser: kembali');
+    },
     description: 'Go back to the previous page in the browser history.',
     parameters: { type: 'object', properties: {} },
     summarize: () => '',
@@ -375,17 +407,19 @@ const browserTools = [
   {
     name: 'browser_screenshot',
     kind: 'browser-read',
-    label: 'Browser: screenshot',
+    get label() {
+      return t('Browser: screenshot');
+    },
     description: 'Take a screenshot of the current page. The image is shown to the user, and to the model if it supports vision.',
     parameters: { type: 'object', properties: { full_page: { type: 'boolean' } } },
-    summarize: (a) => (a.full_page ? 'satu halaman penuh' : ''),
+    summarize: (a) => (a.full_page ? t('satu halaman penuh') : ''),
     async execute(args, ctx) {
       const page = await ctx.browser.page();
       const buf = await page.screenshot({ type: 'jpeg', quality: 65, fullPage: !!args.full_page, timeout: 20000 });
       return {
         output:
-          `Screenshot ${page.url()} diambil.` +
-          (ctx.model?.vision ? '' : ' Model ini tidak mendukung gambar; gunakan browser_snapshot untuk membaca isi halaman.'),
+          t('Screenshot {url} diambil.', { url: page.url() }) +
+          (ctx.model?.vision ? '' : ` ${t('Model ini tidak mendukung gambar; gunakan browser_snapshot untuk membaca isi halaman.')}`),
         image: { base64: buf.toString('base64'), mime: 'image/jpeg' },
       };
     },
@@ -393,7 +427,9 @@ const browserTools = [
   {
     name: 'browser_tabs',
     kind: 'browser-read',
-    label: 'Browser: tab',
+    get label() {
+      return t('Browser: tab');
+    },
     description: 'Manage tabs: action "list", "new" (optionally with url), "switch" (index), "close" (index).',
     parameters: {
       type: 'object',
@@ -414,22 +450,24 @@ const browserTools = [
         }
       } else if (args.action === 'switch' || args.action === 'close') {
         const p = pages()[Number(args.index)];
-        if (!p) throw new Error(`Tab ${args.index} tidak ada.`);
+        if (!p) throw new Error(t('Tab {index} tidak ada.', { index: args.index }));
         if (args.action === 'switch') {
           b.active = p;
           await p.bringToFront().catch(() => {});
         } else await p.close();
       }
       const list = await Promise.all(
-        pages().map(async (p, i) => `${i}${p === b.active ? ' (aktif)' : ''}: ${await p.title().catch(() => '')} - ${p.url()}`),
+        pages().map(async (p, i) => `${i}${p === b.active ? ` ${t('(aktif)')}` : ''}: ${await p.title().catch(() => '')} - ${p.url()}`),
       );
-      return { output: `Tab terbuka:\n${list.join('\n') || '(tidak ada)'}` };
+      return { output: `${t('Tab terbuka:')}\n${list.join('\n') || t('(tidak ada)')}` };
     },
   },
   {
     name: 'browser_evaluate',
     kind: 'browser-act',
-    label: 'Browser: jalankan JS',
+    get label() {
+      return t('Browser: jalankan JS');
+    },
     description: 'Run JavaScript in the current page and return the result (JSON). Write a function body that uses "return".',
     parameters: { type: 'object', properties: { script: { type: 'string' } }, required: ['script'] },
     summarize: (a) => String(a.script || '').slice(0, 80),
@@ -448,13 +486,15 @@ const browserTools = [
   {
     name: 'browser_close',
     kind: 'browser-read',
-    label: 'Browser: tutup',
+    get label() {
+      return t('Browser: tutup');
+    },
     description: 'Close the agent\'s browser window.',
     parameters: { type: 'object', properties: {} },
     summarize: () => '',
     async execute(_args, ctx) {
       await ctx.browser.close();
-      return { output: 'Browser ditutup.' };
+      return { output: t('Browser ditutup.') };
     },
   },
 ];

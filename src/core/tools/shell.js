@@ -3,6 +3,7 @@
 const { spawn } = require('child_process');
 const fs = require('fs');
 const { resolvePath, truncateMiddle, stripAnsi, isAbort } = require('../util');
+const { t } = require('../../shared/i18n');
 
 const SHELLS = {
   powershell: { exe: 'powershell.exe', label: 'Windows PowerShell 5.1' },
@@ -90,7 +91,7 @@ class OutputBuffer {
     }
   }
   toString() {
-    const mid = this.dropped ? `\n... [${this.dropped} karakter dipotong] ...\n` : '';
+    const mid = this.dropped ? `\n... [${t('{n} karakter dipotong', { n: this.dropped })}] ...\n` : '';
     return this.head + mid + this.tail;
   }
 }
@@ -115,7 +116,7 @@ function attachDecoders(child, onText) {
 
 function resolveCwd(args, ctx) {
   const cwd = args.cwd ? resolvePath(args.cwd, ctx.workdir) : ctx.workdir;
-  if (!fs.existsSync(cwd)) throw new Error(`Folder tidak ditemukan: ${cwd}`);
+  if (!fs.existsSync(cwd)) throw new Error(t('Folder tidak ditemukan: {path}', { path: cwd }));
   return cwd;
 }
 
@@ -126,14 +127,14 @@ function runForeground(command, cwd, ctx, timeoutMs) {
     try {
       child = spawnShell(command, cwd, shell);
     } catch (e) {
-      resolve({ ok: false, output: `Gagal menjalankan shell (${shellLabel(shell)}): ${e.message}` });
+      resolve({ ok: false, output: t('Gagal menjalankan shell ({shell}): {error}', { shell: shellLabel(shell), error: e.message }) });
       return;
     }
     const buf = new OutputBuffer();
     let timedOut = false;
     let cancelled = false;
-    attachDecoders(child, (t) => {
-      const clean = stripAnsi(t);
+    attachDecoders(child, (chunk) => {
+      const clean = stripAnsi(chunk);
       buf.push(clean);
       ctx.onProgress?.(clean);
     });
@@ -150,18 +151,18 @@ function runForeground(command, cwd, ctx, timeoutMs) {
     child.on('error', (e) => {
       clearTimeout(timer);
       ctx.signal?.removeEventListener('abort', onAbort);
-      resolve({ ok: false, output: `Gagal menjalankan shell (${shellLabel(shell)}): ${e.message}` });
+      resolve({ ok: false, output: t('Gagal menjalankan shell ({shell}): {error}', { shell: shellLabel(shell), error: e.message }) });
     });
     child.on('close', (code) => {
       clearTimeout(timer);
       ctx.signal?.removeEventListener('abort', onAbort);
       const text = cleanClixml(buf.toString()).replace(/\r\n/g, '\n').trimEnd();
       let status = `Exit code: ${code}`;
-      if (timedOut) status += ` (dihentikan: melewati batas ${Math.round(timeoutMs / 1000)} detik)`;
-      if (cancelled) status += ' (dibatalkan pengguna)';
+      if (timedOut) status += ` ${t('(dihentikan: melewati batas {seconds} detik)', { seconds: Math.round(timeoutMs / 1000) })}`;
+      if (cancelled) status += ` ${t('(dibatalkan pengguna)')}`;
       resolve({
         ok: code === 0 && !timedOut && !cancelled,
-        output: `${status}\n\n${truncateMiddle(text || '(tidak ada output)', MODEL_OUTPUT_LIMIT)}`,
+        output: `${status}\n\n${truncateMiddle(text || t('(tidak ada output)'), MODEL_OUTPUT_LIMIT)}`,
       });
     });
   });
@@ -177,8 +178,8 @@ class ProcessManager {
     const id = `bg${++this.counter}`;
     const child = spawnShell(command, cwd, shell);
     const entry = { id, command, cwd, child, pid: child.pid, recent: '', exitCode: null, startedAt: Date.now() };
-    attachDecoders(child, (t) => {
-      const clean = stripAnsi(t);
+    attachDecoders(child, (chunk) => {
+      const clean = stripAnsi(chunk);
       entry.recent += clean;
       if (entry.recent.length > 200000) entry.recent = entry.recent.slice(-100000);
     });
@@ -186,7 +187,7 @@ class ProcessManager {
       entry.exitCode = code;
     });
     child.on('error', (e) => {
-      entry.recent += `\n[gagal start: ${e.message}]`;
+      entry.recent += `\n[${t('gagal start: {error}', { error: e.message })}]`;
       entry.exitCode = -1;
     });
     this.procs.set(id, entry);
@@ -195,9 +196,9 @@ class ProcessManager {
 
   /** Output produced since the last call. */
   takeRecent(entry) {
-    const t = entry.recent;
+    const text = entry.recent;
     entry.recent = '';
-    return cleanClixml(t).replace(/\r\n/g, '\n');
+    return cleanClixml(text).replace(/\r\n/g, '\n');
   }
 
   stop(id) {
@@ -225,7 +226,9 @@ class ProcessManager {
 const runCommand = {
   name: 'run_command',
   kind: 'exec',
-  label: 'Terminal',
+  get label() {
+    return t('Terminal');
+  },
   description:
     'Run a shell command on the user\'s Windows computer and return its output and exit code. ' +
     'The default shell is PowerShell. Commands run non-interactively (no stdin), starting in the working folder. ' +
@@ -243,7 +246,7 @@ const runCommand = {
   summarize: (a) => String(a.command || ''),
   async execute(args, ctx) {
     const command = String(args.command || '').trim();
-    if (!command) throw new Error('Parameter "command" wajib diisi.');
+    if (!command) throw new Error(t('Parameter "{name}" wajib diisi.', { name: 'command' }));
     const cwd = resolveCwd(args, ctx);
 
     if (args.background) {
@@ -254,11 +257,11 @@ const runCommand = {
         await new Promise((r) => setTimeout(r, 250));
         if (ctx.signal?.aborted) break;
       }
-      const early = truncateMiddle(ctx.processes.takeRecent(entry).trim() || '(belum ada output)', 8000);
-      const state = entry.exitCode === null ? 'masih berjalan' : `sudah berhenti (exit code ${entry.exitCode})`;
+      const early = truncateMiddle(ctx.processes.takeRecent(entry).trim() || t('(belum ada output)'), 8000);
+      const state = entry.exitCode === null ? t('masih berjalan') : t('sudah berhenti (exit code {code})', { code: entry.exitCode });
       return {
         ok: entry.exitCode === null || entry.exitCode === 0,
-        output: `Proses latar belakang id=${entry.id} (pid ${entry.pid}) ${state}.\nOutput awal:\n${early}`,
+        output: `${t('Proses latar belakang id={id} (pid {pid}) {state}.', { id: entry.id, pid: entry.pid, state })}\n${t('Output awal:')}\n${early}`,
       };
     }
 
@@ -275,7 +278,9 @@ const runCommand = {
 const backgroundProcess = {
   name: 'background_process',
   kind: 'read',
-  label: 'Proses latar',
+  get label() {
+    return t('Proses latar');
+  },
   description:
     'Manage processes started with run_command background=true. action "list" shows them, ' +
     '"output" returns new output since the last check, "stop" ends the process.',
@@ -292,22 +297,22 @@ const backgroundProcess = {
     const pm = ctx.processes;
     if (args.action === 'list') {
       const list = pm.list();
-      if (!list.length) return { output: 'Tidak ada proses latar belakang.' };
+      if (!list.length) return { output: t('Tidak ada proses latar belakang.') };
       return {
         output: list
-          .map((p) => `${p.id} pid=${p.pid} ${p.running ? 'berjalan' : `berhenti (exit ${p.exitCode})`}: ${p.command}`)
+          .map((p) => `${p.id} pid=${p.pid} ${p.running ? t('berjalan') : t('berhenti (exit {code})', { code: p.exitCode })}: ${p.command}`)
           .join('\n'),
       };
     }
     const entry = pm.procs.get(String(args.id || ''));
-    if (!entry) throw new Error(`Proses "${args.id}" tidak ditemukan. Gunakan action "list".`);
+    if (!entry) throw new Error(t('Proses "{id}" tidak ditemukan. Gunakan action "list".', { id: args.id }));
     if (args.action === 'stop') {
       pm.stop(entry.id);
-      return { output: `Proses ${entry.id} dihentikan.` };
+      return { output: t('Proses {id} dihentikan.', { id: entry.id }) };
     }
     const text = pm.takeRecent(entry).trim();
-    const state = entry.exitCode === null ? 'masih berjalan' : `berhenti (exit code ${entry.exitCode})`;
-    return { output: `Proses ${entry.id} ${state}.\n${truncateMiddle(text || '(tidak ada output baru)', MODEL_OUTPUT_LIMIT)}` };
+    const state = entry.exitCode === null ? t('masih berjalan') : t('berhenti (exit code {code})', { code: entry.exitCode });
+    return { output: `${t('Proses {id} {state}.', { id: entry.id, state })}\n${truncateMiddle(text || t('(tidak ada output baru)'), MODEL_OUTPUT_LIMIT)}` };
   },
 };
 

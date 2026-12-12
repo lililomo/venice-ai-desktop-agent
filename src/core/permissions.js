@@ -2,6 +2,7 @@
 
 const path = require('path');
 const { isInside } = require('./util');
+const { t } = require('../shared/i18n');
 
 /** Commands that always need a fresh confirmation, whatever the mode or earlier "always allow". */
 const DESTRUCTIVE = [
@@ -36,7 +37,7 @@ function commandTokens(command) {
 
 function execRuleKeys(command) {
   if (RISKY_CONSTRUCT.test(command)) return [`exec-exact:${command.trim()}`];
-  return [...new Set(commandTokens(command))].map((t) => `exec:${t}`);
+  return [...new Set(commandTokens(command))].map((tok) => `exec:${tok}`);
 }
 
 /**
@@ -80,37 +81,37 @@ function decide(tool, args, { mode = 'manual', workdir, alwaysAllow = [] }) {
 
   if (kind === 'read' || kind === 'browser-read' || kind === 'network') {
     if (outside && !auto && !allowed.has('read-outside')) {
-      return ask('Membaca di luar folder kerja.', ['read-outside'], 'Izinkan membaca di luar folder kerja (sesi ini)');
+      return ask(t('Membaca di luar folder kerja.'), ['read-outside'], t('Izinkan membaca di luar folder kerja (sesi ini)'));
     }
     return { action: 'allow' };
   }
 
   if (kind === 'edit') {
-    if (outside) return { action: 'ask', reason: 'Mengubah file di LUAR folder kerja.', canAlways: false, danger: true };
+    if (outside) return { action: 'ask', reason: t('Mengubah file di LUAR folder kerja.'), canAlways: false, danger: true };
     if (auto || allowed.has('edit')) return { action: 'allow' };
-    return ask('Mengubah file.', ['edit'], 'Izinkan semua edit file di sesi ini');
+    return ask(t('Mengubah file.'), ['edit'], t('Izinkan semua edit file di sesi ini'));
   }
 
   if (kind === 'exec') {
     const command = String(args.command || '');
     if (isDestructive(command)) {
-      return { action: 'ask', reason: 'Perintah ini bisa menghapus atau merusak data. Periksa baik-baik.', canAlways: false, danger: true };
+      return { action: 'ask', reason: t('Perintah ini bisa menghapus atau merusak data. Periksa baik-baik.'), canAlways: false, danger: true };
     }
     if (auto) return { action: 'allow' };
     const keys = execRuleKeys(command);
     if (keys.length && keys.every((k) => allowed.has(k))) return { action: 'allow' };
     const label = keys[0]?.startsWith('exec-exact:')
-      ? 'Selalu izinkan perintah persis ini (sesi ini)'
-      : `Selalu izinkan ${keys.map((k) => `"${k.slice(5)}"`).join(', ')} (sesi ini)`;
-    return ask('Menjalankan perintah di komputer Anda.', keys, label);
+      ? t('Selalu izinkan perintah persis ini (sesi ini)')
+      : t('Selalu izinkan {commands} (sesi ini)', { commands: keys.map((k) => `"${k.slice(5)}"`).join(', ') });
+    return ask(t('Menjalankan perintah di komputer Anda.'), keys, label);
   }
 
   if (kind === 'browser-act') {
     if (auto || allowed.has('browser-act')) return { action: 'allow' };
-    return ask('Berinteraksi dengan halaman di browser.', ['browser-act'], 'Izinkan semua aksi browser di sesi ini');
+    return ask(t('Berinteraksi dengan halaman di browser.'), ['browser-act'], t('Izinkan semua aksi browser di sesi ini'));
   }
 
-  return ask('Aksi tidak dikenal.', [], '');
+  return ask(t('Aksi tidak dikenal.'), [], '');
 }
 
 function ask(reason, keys, label) {
