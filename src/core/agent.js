@@ -6,6 +6,7 @@ const { parseTextToolCalls, formatTextToolResults } = require('./textTools');
 const { decide, grantAlways, normalizeMode } = require('./permissions');
 const { newId, stripThinking, tryParseJson, truncateMiddle, sleep, isAbort, abortError } = require('./util');
 const { t } = require('../shared/i18n');
+const { composeUserText, attachmentsForUi, imageRefs, expandImages, IMAGE_SIZE_ESTIMATE } = require('./attachments');
 
 const MODEL_TOOL_OUTPUT_LIMIT = 30000;
 const UI_OUTPUT_LIMIT = 20000;
@@ -33,16 +34,23 @@ function isToolResultMsg(m) {
 }
 
 function msgSize(m) {
-  const c = typeof m.content === 'string' ? m.content.length : JSON.stringify(m.content || '').length;
+  let c = 0;
+  if (typeof m.content === 'string') c = m.content.length;
+  else if (Array.isArray(m.content)) {
+    // An image costs about the same whatever its base64 length, so it counts as a fixed size.
+    for (const p of m.content) c += p.type === 'image_url' ? IMAGE_SIZE_ESTIMATE : String(p.text || '').length;
+  } else c = JSON.stringify(m.content || '').length;
+  if (Array.isArray(m._images)) c += m._images.length * IMAGE_SIZE_ESTIMATE;
   return c + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0);
 }
 
 /** Copy of the history ready to send: private fields removed, old images and outputs trimmed to fit. */
-function prepareMessages(messages, contextTokens) {
+function prepareMessages(messages, contextTokens, opts = {}) {
   let msgs = messages.map((m) => {
     const copy = {};
     for (const [k, v] of Object.entries(m)) if (!k.startsWith('_')) copy[k] = v;
     copy._kind = m._kind;
+    if (m._images) copy._images = m._images;
     return copy;
   });
 
@@ -82,9 +90,11 @@ function prepareMessages(messages, contextTokens) {
     msgs[0].content = `${t('[Catatan: bagian awal percakapan ini dihapus agar muat di konteks model.]')}\n\n${msgs[0].content}`;
   }
 
+  expandImages(msgs, { vision: opts.vision });
+
   return msgs
     .map((m) => {
-      const { _kind, ...rest } = m;
+      const { _kind, _images, ...rest } = m;
       if (rest.role === 'assistant') {
         rest.content = typeof rest.content === 'string' ? stripThinking(rest.content) : rest.content;
         // Some backends reject empty text: use null next to tool calls, drop empty answers.
@@ -139,7 +149,7 @@ function imagePart(img) {
  * Returns 'done' | 'stopped' | 'denied' | 'error' | 'max-steps'.
  */
 async function runAgent(opts) {
-  const { session, userText, settings, client, models = [], emit, askPermission, signal, services, persist } = opts;
+  const { session, userText, attachments = [], settings, client, models = [], emit, askPermission, signal, services, persist } = opts;
   const model = models.find((m) => m.id === session.model) || null;
   const tools = getTools(settings);
   const toolSchemas = tools.map(toOpenAiSchema);
@@ -165,10 +175,15 @@ async function runAgent(opts) {
     if (persist) await persist();
   };
 
-  add({ type: 'user', id: newId(), text: userText });
-  session.messages.push({ role: 'user', content: userText });
+  const userItem = { type: 'user', id: newId(), text: userText };
+  if (attachments.length) userItem.attachments = attachmentsForUi(attachments);
+  add(userItem);
+  const userMsg = { role: 'user', content: composeUserText(userText, attachments) };
+  const refs = imageRefs(attachments);
+  if (refs.length) userMsg._images = refs;
+  session.messages.push(userMsg);
   if (!session.titled) {
-    session.title = makeTitle(userText);
+    session.title = makeTitle(userText || attachments.map((a) => a.name).join(', '));
     session.titled = true;
     emit({ type: 'session-meta', title: session.title });
   }
@@ -190,7 +205,7 @@ async function runAgent(opts) {
     const system = buildSystemPrompt({ workdir: session.workdir, settings, modelId: session.model, textMode, tools, projectNotes });
     const body = {
       model: session.model,
-      messages: [{ role: 'system', content: system }, ...prepareMessages(session.messages, model?.context)],
+      messages: [{ role: 'system', content: system }, ...prepareMessages(session.messages, model?.context, { vision: model ? !!model.vision : undefined })],
       venice_parameters: veniceParams(settings),
       stream_options: { include_usage: true },
     };

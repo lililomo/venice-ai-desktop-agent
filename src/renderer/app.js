@@ -14,6 +14,10 @@
     messages: $('#messages'),
     input: $('#input'),
     sendBtn: $('#send-btn'),
+    attachBtn: $('#attach-btn'),
+    attachInput: $('#attach-input'),
+    attachments: $('#attachments'),
+    dropHint: $('#drop-hint'),
     modelBtn: $('#model-btn'),
     modeNote: $('#mode-note'),
     usage: $('#usage'),
@@ -411,7 +415,7 @@
   function renderItem(it, node) {
     if (it.type === 'user') {
       node.className = 'msg user';
-      node.innerHTML = `<div class="bubble">${esc(it.text)}</div>`;
+      node.innerHTML = `${userAttachmentsHtml(it.attachments)}${it.text ? `<div class="bubble">${esc(it.text)}</div>` : ''}`;
     } else if (it.type === 'assistant') {
       node.className = 'msg assistant';
       const { reasoning, answer } = splitAssistant(it.content, it.reasoning);
@@ -536,6 +540,11 @@
         copy.textContent = t('Tersalin');
         setTimeout(() => (copy.textContent = t('Salin')), 1200);
       });
+      return;
+    }
+    const att = e.target.closest('.att-open');
+    if (att) {
+      if (att.dataset.path) api.openPath(att.dataset.path);
       return;
     }
     const img = e.target.closest('.tool-img');
@@ -798,7 +807,216 @@
     const textMode = state.settings.toolMode === 'text' || (state.settings.toolMode !== 'native' && m && !m.tools);
     els.modeNote.hidden = !textMode;
     els.modeNote.textContent = textMode ? t('alat via mode teks') : '';
+    renderPending(); // the "cannot see images" note depends on the model
   }
+
+  /* ---------------- attachments ---------------- */
+
+  const MAX_ATTACH = 10;
+  const MAX_FILE_BYTES = 30 * 1024 * 1024;
+  const IMAGE_MAX_SIDE = 1568; // larger images cost more and are scaled down by the model anyway
+  const IMAGE_TYPES = /^image\/(png|jpeg|gif|webp|bmp)$/i;
+  const IMAGE_EXTS = /\.(png|jpe?g|gif|webp|bmp)$/i;
+  let pending = []; // attachments waiting in the composer
+  let attachSeq = 0;
+
+  function fmtBytes(n) {
+    if (!(n > 0)) return '';
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
+    return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  }
+
+  function canvasBlob(canvas, type, quality) {
+    return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+  }
+
+  /** Scales an image down for the model and makes a small preview. */
+  async function prepareImage(file) {
+    const bmp = await createImageBitmap(file);
+    try {
+      const scale = Math.min(1, IMAGE_MAX_SIDE / Math.max(bmp.width, bmp.height));
+      const w = Math.max(1, Math.round(bmp.width * scale));
+      const h = Math.max(1, Math.round(bmp.height * scale));
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      c.getContext('2d').drawImage(bmp, 0, 0, w, h);
+      // Screenshots stay PNG (sharp text); photos and large results become JPEG.
+      let blob = /png|bmp|gif/i.test(file.type) || !file.type ? await canvasBlob(c, 'image/png') : null;
+      if (!blob || blob.size > 1.5 * 1024 * 1024) {
+        const j = document.createElement('canvas');
+        j.width = w;
+        j.height = h;
+        const jx = j.getContext('2d');
+        jx.fillStyle = '#ffffff';
+        jx.fillRect(0, 0, w, h);
+        jx.drawImage(c, 0, 0);
+        blob = await canvasBlob(j, 'image/jpeg', 0.88);
+      }
+      const ts = Math.min(1, 240 / Math.max(w, h));
+      const tc = document.createElement('canvas');
+      tc.width = Math.max(1, Math.round(w * ts));
+      tc.height = Math.max(1, Math.round(h * ts));
+      const tx2 = tc.getContext('2d');
+      tx2.fillStyle = '#1b1f27';
+      tx2.fillRect(0, 0, tc.width, tc.height);
+      tx2.drawImage(c, 0, 0, tc.width, tc.height);
+      return {
+        data: new Uint8Array(await blob.arrayBuffer()),
+        mime: blob.type,
+        thumb: tc.toDataURL('image/jpeg', 0.8),
+        width: bmp.width,
+        height: bmp.height,
+      };
+    } finally {
+      bmp.close();
+    }
+  }
+
+  async function addFiles(files, source) {
+    const list = [...(files || [])];
+    if (!list.length) return;
+    let added = 0;
+    for (const file of list) {
+      if (pending.length >= MAX_ATTACH) {
+        toast(t('Maksimal {n} lampiran per pesan.', { n: MAX_ATTACH }), true);
+        break;
+      }
+      const path = api.pathForFile(file);
+      const isImage = IMAGE_TYPES.test(file.type) || IMAGE_EXTS.test(file.name || '');
+      let name = file.name || '';
+      if (!name || (source === 'paste' && !path && /^image\.(png|jpe?g)$/i.test(name))) {
+        const d = new Date();
+        const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}`;
+        name = isImage ? `screenshot-${stamp}${added ? `-${added + 1}` : ''}.png` : `pasted-${stamp}`;
+      }
+      if (!path && file.size > MAX_FILE_BYTES) {
+        toast(t('"{name}" terlalu besar (maksimal {max}).', { name, max: fmtBytes(MAX_FILE_BYTES) }), true);
+        continue;
+      }
+      if (pending.some((a) => a.path && a.path === path)) continue;
+      const a = { key: `att${++attachSeq}`, name, path, size: file.size, mime: file.type, kind: isImage ? 'image' : 'file', loading: true };
+      pending.push(a);
+      added++;
+      renderPending();
+      try {
+        if (isImage) Object.assign(a, await prepareImage(file));
+        else if (!path) a.data = new Uint8Array(await file.arrayBuffer());
+        a.loading = false;
+      } catch {
+        if (isImage && path) {
+          // Not decodable here (for example a damaged file): pass it on as an ordinary file.
+          a.kind = 'file';
+          a.loading = false;
+        } else {
+          pending = pending.filter((x) => x !== a);
+          toast(t('"{name}" tidak bisa dibaca.', { name }), true);
+        }
+      }
+      renderPending();
+    }
+    if (added) els.input.focus();
+  }
+
+  function renderPending() {
+    els.attachments.hidden = !pending.length;
+    if (!pending.length) {
+      els.attachments.innerHTML = '';
+      return;
+    }
+    const m = findModel(currentModelId());
+    const noVision = m && !m.vision && pending.some((a) => a.kind === 'image');
+    els.attachments.innerHTML =
+      pending
+        .map((a) => {
+          const icon = a.thumb ? `<img src="${a.thumb}" alt="">` : `<span class="att-ic">${a.kind === 'image' ? I.image : I.file}</span>`;
+          const meta = a.loading ? t('menyiapkan…') : a.width ? `${a.width}×${a.height}` : fmtBytes(a.size);
+          return `<div class="att-chip${a.loading ? ' loading' : ''}" data-key="${a.key}" title="${esc(a.path || a.name)}">${icon}<span class="att-text"><span class="att-name">${esc(a.name)}</span><span class="att-meta">${esc(meta)}</span></span><button class="att-x" type="button" data-act="att-remove" title="${t('Hapus lampiran')}">${I.x}</button></div>`;
+        })
+        .join('') + (noVision ? `<div class="att-warn">${I.alert}<span>${t('Model ini tidak bisa melihat gambar. Agen hanya mendapat lokasi file-nya.')}</span></div>` : '');
+  }
+
+  function userAttachmentsHtml(list) {
+    if (!Array.isArray(list) || !list.length) return '';
+    return `<div class="att-row">${list
+      .map((a) => {
+        const title = esc(a.path || a.name);
+        if (a.thumb) return `<button class="att-open att-thumb" type="button" data-path="${esc(a.path || '')}" title="${title}"><img src="${a.thumb}" alt="${esc(a.name)}"></button>`;
+        const icon = a.kind === 'folder' ? I.folder : a.kind === 'image' ? I.image : I.file;
+        const meta = a.kind === 'folder' ? t('folder') : fmtBytes(a.size);
+        return `<button class="att-open att-file" type="button" data-path="${esc(a.path || '')}" title="${title}"><span class="att-ic">${icon}</span><span class="att-text"><span class="att-name">${esc(a.name)}</span><span class="att-meta">${esc(meta)}</span></span></button>`;
+      })
+      .join('')}</div>`;
+  }
+
+  els.attachBtn.addEventListener('click', () => els.attachInput.click());
+  els.attachInput.addEventListener('change', () => {
+    addFiles(els.attachInput.files, 'pick');
+    els.attachInput.value = '';
+  });
+  els.attachments.addEventListener('click', (e) => {
+    const x = e.target.closest('[data-act="att-remove"]');
+    if (!x) return;
+    const key = x.closest('.att-chip').dataset.key;
+    pending = pending.filter((a) => a.key !== key);
+    renderPending();
+    els.input.focus();
+  });
+
+  /** Files or images on the clipboard become attachments; ordinary text pastes as usual. */
+  function handlePaste(e) {
+    const cd = e.clipboardData;
+    if (!cd) return false;
+    const files = [...cd.files];
+    if (!files.length) return false;
+    // Office copies text together with a picture of it: keep the text then.
+    const text = cd.getData('text/plain');
+    const realFiles = files.some((f) => api.pathForFile(f));
+    if (text && text.trim() && !realFiles) return false;
+    e.preventDefault();
+    addFiles(files, 'paste');
+    return true;
+  }
+  els.input.addEventListener('paste', handlePaste);
+  document.addEventListener('paste', (e) => {
+    if (e.target === els.input || e.defaultPrevented) return;
+    const el = document.activeElement;
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+    if (!els.modal.hidden) return;
+    if (handlePaste(e)) els.input.focus();
+  });
+
+  // Drag and drop anywhere in the window.
+  let dragDepth = 0;
+  const hasFiles = (e) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  const setDragging = (on) => {
+    els.dropHint.hidden = !on;
+    document.body.classList.toggle('dragging-files', on);
+  };
+  document.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth++;
+    setDragging(true);
+  });
+  document.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  });
+  document.addEventListener('dragleave', (e) => {
+    if (!hasFiles(e)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) setDragging(false);
+  });
+  document.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth = 0;
+    setDragging(false);
+    addFiles(e.dataTransfer.files, 'drop');
+  });
 
   async function send() {
     if (isRunning()) {
@@ -806,7 +1024,11 @@
       return;
     }
     const text = els.input.value.trim();
-    if (!text) return;
+    if (!text && !pending.length) return;
+    if (pending.some((a) => a.loading)) {
+      toast(t('Lampiran masih disiapkan…'));
+      return;
+    }
     if (!state.settings.hasApiKey) {
       toast(t('Masukkan API key Venice dulu di Pengaturan.'), true);
       openSettings();
@@ -840,10 +1062,16 @@
       openModelPicker();
       return;
     }
+    const sent = pending;
+    pending = [];
+    renderPending();
     els.input.value = '';
     autosize();
-    const r = await api.send(s.id, text);
+    const payload = sent.map(({ name, path, mime, size, data, thumb, width, height }) => ({ name, path, mime, size, data, thumb, width, height }));
+    const r = await api.send(s.id, text, payload);
     if (!r.ok) {
+      pending = sent.concat(pending);
+      renderPending();
       els.input.value = text;
       autosize();
       toast(r.error, true);

@@ -51,8 +51,12 @@
 
       <footer id="composer">
         <div class="composer-box">
+          <div id="drop-hint" class="drop-hint" hidden>Lepas file di sini untuk dilampirkan</div>
+          <div id="attachments" class="attachments" hidden></div>
           <textarea id="input" rows="1" placeholder="Minta agen melakukan sesuatu…" spellcheck="false"></textarea>
           <div class="composer-bar">
+            <button id="attach-btn" class="attach-btn" type="button" title="Lampirkan file atau gambar (atau tempel/seret ke sini)" data-icon="paperclip"></button>
+            <input id="attach-input" type="file" multiple hidden>
             <button id="model-btn" class="model-btn" type="button"></button>
             <span id="mode-note" class="mode-note" hidden></span>
             <span class="spacer"></span>

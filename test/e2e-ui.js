@@ -32,7 +32,7 @@ async function launch(settings) {
 }
 
 (async () => {
-  const { server } = createMockServer();
+  const { server, requests } = createMockServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const baseUrl = `http://127.0.0.1:${server.address().port}/api/v1`;
   const workdir = fs.mkdtempSync(path.join(os.tmpdir(), 'venice-agent-work-'));
@@ -243,6 +243,85 @@ async function launch(settings) {
     await win.click('#settings-save', { noWaitAfter: true });
     await win.waitForFunction(() => document.querySelector('#btn-settings') && /Pengaturan/.test(document.querySelector('#btn-settings').textContent), null, { timeout: 10000 });
     step('ganti bahasa di Pengaturan: jendela dimuat ulang dalam bahasa Indonesia');
+    if (errors.length) throw new Error(`Error di jendela: ${errors.join(' | ')}`);
+    await app.close();
+  }
+
+  // 6) Attachments: file picker, a pasted screenshot, a file copied in Explorer, drag and drop.
+  {
+    const { app, win, errors } = await launch({ baseUrl, apiKeyPlain: 'test-key', defaultModel: 'mock-vision', lastWorkdir: workdir, browserHeadless: true });
+    await win.waitForSelector('.welcome');
+    await win.waitForFunction(() => document.querySelector('#model-btn').textContent.includes('Mock Vision'));
+    const attDir = fs.mkdtempSync(path.join(os.tmpdir(), 'venice-agent-att-'));
+    const notes = path.join(attDir, 'catatan.txt');
+    fs.writeFileSync(notes, 'Daftar belanja: apel, roti, kopi\n');
+    const photo = path.join(attDir, 'foto.png');
+    fs.writeFileSync(photo, await win.screenshot());
+    const report = path.join(attDir, 'laporan.pdf');
+    fs.writeFileSync(report, '%PDF-1.4 contoh');
+    const chips = () => win.$$eval('#attachments .att-chip:not(.loading) .att-name', (n) => n.map((x) => x.textContent));
+
+    // Paperclip button (the file input behind it).
+    await win.setInputFiles('#attach-input', [notes, photo]);
+    await win.waitForFunction(() => document.querySelectorAll('#attachments .att-chip:not(.loading)').length === 2);
+    if (!(await win.$('#attachments .att-chip img'))) throw new Error('gambar tidak punya pratinjau');
+    step(`tombol lampiran: ${(await chips()).join(', ')}`);
+
+    // Ctrl+V with a screenshot on the real clipboard, then with a file copied in Explorer.
+    // The clipboard is restored afterwards (text or picture).
+    const ps = (cmd) => require('child_process').execFileSync('powershell', ['-NoProfile', '-STA', '-Command', `Add-Type -AssemblyName System.Windows.Forms, System.Drawing; ${cmd}`], { encoding: 'utf8' });
+    const q = (p) => `'${p.replace(/'/g, "''")}'`;
+    const backup = path.join(attDir, 'clipboard-backup.png');
+    const prevText = ps(`$i = [Windows.Forms.Clipboard]::GetImage(); if ($i) { $i.Save(${q(backup)}) }; [Console]::Out.Write([Windows.Forms.Clipboard]::GetText())`);
+    try {
+      ps(`[Windows.Forms.Clipboard]::SetImage([Drawing.Image]::FromFile(${q(photo)}))`);
+      await win.click('#input');
+      await win.keyboard.press('Control+V');
+      await win.waitForFunction(() => document.querySelectorAll('#attachments .att-chip:not(.loading)').length === 3, null, { timeout: 5000 });
+      step(`tempel screenshot: ${(await chips())[2]}`);
+      ps(`Set-Clipboard -Path ${q(report)}`);
+      await win.keyboard.press('Control+V');
+      await win.waitForFunction(() => document.querySelectorAll('#attachments .att-chip:not(.loading)').length === 4, null, { timeout: 5000 });
+      step(`tempel file dari Explorer: ${(await chips())[3]}`);
+    } finally {
+      if (fs.existsSync(backup)) ps(`[Windows.Forms.Clipboard]::SetImage([Drawing.Image]::FromFile(${q(backup)}))`);
+      else if (prevText) ps(`[Windows.Forms.Clipboard]::SetText(${q(prevText)})`);
+      else ps('[Windows.Forms.Clipboard]::Clear()');
+    }
+
+    // Dropping a file onto the window.
+    await win.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File(['x,y\n1,2\n'], 'data.csv', { type: 'text/csv' }));
+      for (const type of ['dragenter', 'dragover', 'drop']) document.querySelector('#messages').dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+    });
+    await win.waitForFunction(() => document.querySelectorAll('#attachments .att-chip:not(.loading)').length === 5, null, { timeout: 5000 });
+    if (await win.isVisible('#drop-hint')) throw new Error('petunjuk seret masih tampil');
+    step(`seret dan lepas: ${(await chips())[4]}`);
+    await win.fill('#input', 'apa isi lampiran ini?');
+    await shot(win, '14-lampiran.png');
+
+    // Removing one, then sending the rest.
+    await win.click('#attachments .att-chip:last-child .att-x');
+    await win.waitForFunction(() => document.querySelectorAll('#attachments .att-chip').length === 4);
+    await win.press('#input', 'Enter');
+    await win.waitForFunction(() => /Saya melihat 2 gambar dan 1 file teks/.test(document.querySelector('#messages').textContent), null, { timeout: 10000 });
+    if (!(await win.isHidden('#attachments'))) throw new Error('lampiran tidak dikosongkan setelah dikirim');
+    const sent = requests[requests.length - 1].messages.filter((m) => m.role === 'user').pop();
+    const sentText = sent.content.find((p) => p.type === 'text').text;
+    if (!sentText.includes('Daftar belanja') || !sentText.includes('laporan.pdf') || sentText.includes('data.csv')) throw new Error(`isi pesan ke model salah: ${sentText.slice(0, 300)}`);
+    const hist = await win.evaluate(() => ({ thumbs: document.querySelectorAll('.msg.user .att-thumb img').length, files: [...document.querySelectorAll('.msg.user .att-file .att-name')].map((n) => n.textContent) }));
+    if (hist.thumbs !== 2 || hist.files.join() !== 'catatan.txt,laporan.pdf') throw new Error(`riwayat lampiran salah: ${JSON.stringify(hist)}`);
+    step('dikirim: model menerima 2 gambar + isi file teks, riwayat menampilkan pratinjau');
+    await shot(win, '15-lampiran-terkirim.png');
+
+    // A model without vision gets a warning in the composer.
+    await win.setInputFiles('#attach-input', [photo]);
+    await win.click('#model-btn');
+    await win.click('.m-row[data-model="mock-tools"]');
+    await win.waitForSelector('#attachments .att-warn');
+    step(`model tanpa vision: ${await win.textContent('#attachments .att-warn')}`);
+
     if (errors.length) throw new Error(`Error di jendela: ${errors.join(' | ')}`);
     await app.close();
   }

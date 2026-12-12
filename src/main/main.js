@@ -10,6 +10,7 @@ const { MODES } = require('../core/permissions');
 const { runAgent } = require('../core/agent');
 const { ProcessManager } = require('../core/tools/shell');
 const { BrowserManager } = require('../core/tools/browser');
+const { storeAttachments, removeSessionAttachments } = require('../core/attachments');
 const i18n = require('../shared/i18n');
 const { t } = i18n;
 
@@ -135,7 +136,11 @@ function sessionForWindow(s) {
   return { ...rest, running: runs.has(s.id), messageCount: messages.length };
 }
 
-async function startRun(sessionId, text) {
+function attachmentsDir(sessionId) {
+  return path.join(app.getPath('userData'), 'attachments', String(sessionId).replace(/[^a-z0-9_-]/gi, ''));
+}
+
+async function startRun(sessionId, text, rawAttachments) {
   const session = store.getSession(sessionId);
   if (!session) return { ok: false, error: t('Sesi tidak ditemukan.') };
   if (runs.has(sessionId)) return { ok: false, error: t('Agen masih bekerja di sesi ini.') };
@@ -143,6 +148,13 @@ async function startRun(sessionId, text) {
   if (!settings.apiKey) return { ok: false, error: t('API key Venice belum diatur. Buka Pengaturan untuk memasukkannya.'), needsKey: true };
   if (!session.model) return { ok: false, error: t('Pilih model terlebih dahulu.') };
   if (!fs.existsSync(session.workdir)) return { ok: false, error: t('Folder kerja tidak ditemukan: {path}', { path: session.workdir }) };
+  let attachments = [];
+  try {
+    attachments = storeAttachments(rawAttachments, attachmentsDir(sessionId));
+  } catch (e) {
+    return { ok: false, error: t('Lampiran gagal disiapkan: {error}', { error: e.message }) };
+  }
+  if (!text && !attachments.length) return { ok: false, error: t('Pesan kosong.') };
 
   const controller = new AbortController();
   runs.set(sessionId, controller);
@@ -162,6 +174,7 @@ async function startRun(sessionId, text) {
       reason = await runAgent({
         session,
         userText: text,
+        attachments,
         settings,
         client: clientFor(settings),
         models,
@@ -294,10 +307,11 @@ function registerIpc() {
   ipcMain.handle('sessions:delete', (_e, id) => {
     stopRun(id);
     store.deleteSession(id);
+    removeSessionAttachments(attachmentsDir(id));
     return true;
   });
 
-  ipcMain.handle('agent:send', (_e, id, text) => startRun(id, String(text || '').trim()));
+  ipcMain.handle('agent:send', (_e, id, text, attachments) => startRun(id, String(text || '').trim(), Array.isArray(attachments) ? attachments : []));
   ipcMain.handle('agent:stop', (_e, id) => stopRun(id));
   ipcMain.handle('permission:respond', (_e, requestId, decision, feedback) => {
     const p = pendingPermissions.get(requestId);

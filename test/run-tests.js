@@ -18,6 +18,7 @@ const { runAgent, prepareMessages } = require('../src/core/agent');
 const { BrowserManager } = require('../src/core/tools/browser');
 const { createMockServer } = require('./mock-venice');
 const i18n = require('../src/shared/i18n');
+const { storeAttachments, composeUserText, decodeText } = require('../src/core/attachments');
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
@@ -170,6 +171,98 @@ test('prepareMessages strips private fields and old images', () => {
   assert.ok(Array.isArray(out[3].content));
 });
 
+test('attachments: text inlined, binary and folders referenced, pasted data saved', () => {
+  const dir = path.join(tmp, 'att-store');
+  const src = path.join(tmp, 'att-src');
+  fs.mkdirSync(src, { recursive: true });
+  fs.writeFileSync(path.join(src, 'notes.txt'), 'baris satu\nbaris dua');
+  fs.writeFileSync(path.join(src, 'data.bin'), Buffer.from([1, 0, 2, 0, 3]));
+  fs.writeFileSync(path.join(src, 'report.pdf'), '%PDF-1.4 not really');
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const recs = storeAttachments(
+    [
+      { name: 'notes.txt', path: path.join(src, 'notes.txt') },
+      { name: 'data.bin', path: path.join(src, 'data.bin') },
+      { name: 'report.pdf', path: path.join(src, 'report.pdf') },
+      { name: 'att-src', path: src },
+      { name: 'pasted.txt', data: new Uint8Array(Buffer.from('dari clipboard')) },
+      { name: 'screenshot.png', mime: 'image/png', data: new Uint8Array(png), width: 800, height: 600, thumb: 'data:image/jpeg;base64,AAAA' },
+    ],
+    dir,
+  );
+  assert.deepStrictEqual(recs.map((r) => r.kind), ['text', 'file', 'file', 'folder', 'text', 'image']);
+  assert.strictEqual(recs[0].text, 'baris satu\nbaris dua');
+  assert.strictEqual(recs[0].path, path.join(src, 'notes.txt'));
+  assert.ok(recs[4].path.startsWith(dir) && fs.readFileSync(recs[4].path, 'utf8') === 'dari clipboard');
+  assert.ok(recs[5].path.startsWith(dir) && fs.readFileSync(recs[5].imageFile).equals(png));
+  const text = composeUserText('lihat ini', recs);
+  assert.ok(text.startsWith('lihat ini'));
+  assert.ok(text.includes('<file name="notes.txt"') && text.includes('baris dua'));
+  assert.ok(text.includes('report.pdf') && !text.includes('not really'));
+  assert.ok(text.includes('800x600'));
+  assert.strictEqual(decodeText(Buffer.from([0xff, 0xfe, 0x41, 0x00])), 'A');
+  assert.throws(() => storeAttachments([{ name: 'gone.txt', path: path.join(src, 'missing.txt') }], dir), /could not be read/);
+});
+
+test('prepareMessages sends attached images only to vision models, newest three messages', () => {
+  const dir = path.join(tmp, 'att-img');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'a.png');
+  fs.writeFileSync(file, Buffer.from('89504e47', 'hex'));
+  const msgs = [];
+  for (let i = 0; i < 4; i++) {
+    msgs.push({ role: 'user', content: `pesan ${i}`, _images: [{ file, mime: 'image/png', name: 'a.png' }] });
+    msgs.push({ role: 'assistant', content: 'ok' });
+  }
+  const seen = prepareMessages(msgs, 100000, { vision: true });
+  assert.strictEqual(typeof seen[0].content, 'string');
+  assert.ok(seen[0].content.includes('no longer shown'));
+  for (const i of [2, 4, 6]) {
+    assert.ok(Array.isArray(seen[i].content));
+    assert.strictEqual(seen[i].content[1].image_url.url, 'data:image/png;base64,iVBORw==');
+  }
+  assert.ok(seen.every((m) => !('_images' in m)));
+  assert.ok(msgs[6]._images && typeof msgs[6].content === 'string', 'the history itself is not changed');
+  const blind = prepareMessages(msgs, 100000, { vision: false });
+  assert.ok(blind.every((m) => typeof m.content === 'string'));
+  assert.ok(blind[6].content.includes('cannot view images'));
+});
+
+test('agent sends attachments with the user message', async () => {
+  const dir = path.join(tmp, 'att-agent');
+  const recs = storeAttachments(
+    [
+      { name: 'shot.png', mime: 'image/png', data: new Uint8Array(Buffer.from('89504e47', 'hex')), thumb: 'data:image/jpeg;base64,AAAA' },
+      { name: 'a.txt', data: new Uint8Array(Buffer.from('isi file')) },
+    ],
+    dir,
+  );
+  const client = new VeniceClient({ apiKey: 'test-key', baseUrl });
+  const session = { id: 'ta', workdir: tmp, model: 'mock-plain', permissionMode: 'auto', alwaysAllow: [], messages: [], items: [] };
+  const reason = await runAgent({
+    session,
+    userText: '',
+    attachments: recs,
+    settings,
+    client,
+    models: [{ id: 'mock-plain', tools: true, vision: true, context: 65536 }],
+    emit: () => {},
+    askPermission: async () => ({ decision: 'allow' }),
+    signal: new AbortController().signal,
+    services: { processes, browser: null },
+  });
+  assert.strictEqual(reason, 'done');
+  const user = session.items.find((i) => i.type === 'user');
+  assert.deepStrictEqual(user.attachments.map((a) => a.kind), ['image', 'text']);
+  assert.ok(user.attachments[0].thumb && !('text' in user.attachments[1]));
+  assert.strictEqual(session.title, 'shot.png, a.txt');
+  const req = mock.requests[mock.requests.length - 1];
+  const sent = req.messages.find((m) => m.role === 'user');
+  assert.ok(Array.isArray(sent.content));
+  assert.ok(sent.content[0].text.includes('isi file'));
+  assert.ok(sent.content[1].image_url.url.startsWith('data:image/png;base64,'));
+});
+
 test('prepareMessages never sends empty assistant text', () => {
   const call = { id: 'c1', type: 'function', function: { name: 'list_files', arguments: '{}' } };
   const out = prepareMessages(
@@ -278,7 +371,8 @@ async function agentRun({ model, text, mode = 'auto', toolMode = 'auto', answer 
 test('model list is normalised and offline models hidden', async () => {
   const client = new VeniceClient({ apiKey: 'test-key', baseUrl });
   const models = await client.listModels();
-  assert.deepStrictEqual(models.map((m) => m.id), ['mock-tools', 'mock-text']);
+  assert.deepStrictEqual(models.map((m) => m.id), ['mock-tools', 'mock-vision', 'mock-text']);
+  assert.strictEqual(models[1].vision, true);
   assert.strictEqual(models[0].tools, true);
   assert.strictEqual(models[0].context, 65536);
   await assert.rejects(new VeniceClient({ apiKey: 'bad-key', baseUrl }).listModels(), /401/);

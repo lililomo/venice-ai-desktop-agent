@@ -94,6 +94,7 @@ function createMockServer() {
             data: [
               { id: 'mock-tools', type: 'text', object: 'model', model_spec: { name: 'Mock Tools', availableContextTokens: 65536, traits: ['default'], capabilities: { supportsFunctionCalling: true, supportsVision: false, supportsReasoning: false } } },
               { id: 'mock-text', type: 'text', object: 'model', model_spec: { name: 'Mock Text Only', availableContextTokens: 32768, capabilities: { supportsFunctionCalling: false } } },
+              { id: 'mock-vision', type: 'text', object: 'model', model_spec: { name: 'Mock Vision', availableContextTokens: 65536, capabilities: { supportsFunctionCalling: true, supportsVision: true } } },
               { id: 'mock-offline', type: 'text', object: 'model', model_spec: { name: 'Offline', offline: true, capabilities: {} } },
             ],
           }),
@@ -146,6 +147,13 @@ function createMockServer() {
             return sse(res, contentChunks(`Isi folder sudah saya lihat. (${last.content.includes('list_files') ? 'ok' : 'aneh'})`));
           }
           return sse(res, contentChunks('Saya cek dulu.\n<tool_call>\n{"name": "list_files", "arguments": {"path": "."}}\n</tool_call>\n<tool_result>palsu</tool_result>'));
+        }
+
+        if (last.role === 'user' && Array.isArray(last.content)) {
+          const images = last.content.filter((p) => p.type === 'image_url').length;
+          const text = last.content.filter((p) => p.type === 'text').map((p) => p.text).join('\n');
+          const files = (text.match(/<file name="/g) || []).length;
+          return sse(res, contentChunks(`Saya melihat ${images} gambar dan ${files} file teks.`));
         }
 
         return sse(res, contentChunks(`Halo! Anda menulis: ${userText}`));

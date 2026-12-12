@@ -1,6 +1,6 @@
 'use strict';
 
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
@@ -13,7 +13,15 @@ contextBridge.exposeInMainWorld('api', {
   createSession: (opts) => ipcRenderer.invoke('sessions:create', opts),
   updateSession: (id, changes) => ipcRenderer.invoke('sessions:update', id, changes),
   deleteSession: (id) => ipcRenderer.invoke('sessions:delete', id),
-  send: (id, text) => ipcRenderer.invoke('agent:send', id, text),
+  send: (id, text, attachments) => ipcRenderer.invoke('agent:send', id, text, attachments),
+  /** Real path of a picked, dropped or pasted file ('' for a pasted image or other in-memory data). */
+  pathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file) || '';
+    } catch {
+      return '';
+    }
+  },
   stop: (id) => ipcRenderer.invoke('agent:stop', id),
   respondPermission: (requestId, decision, feedback) => ipcRenderer.invoke('permission:respond', requestId, decision, feedback),
   answerQuestion: (requestId, answer) => ipcRenderer.invoke('question:answer', requestId, answer),

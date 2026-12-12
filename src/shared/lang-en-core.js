@@ -206,4 +206,6 @@
   'API key belum diatur.': 'API key is not set.',
   'Pilih folder kerja': 'Choose a working folder',
   'Folder kerja tidak valid.': 'Invalid working folder.',
+  'Lampiran gagal disiapkan: {error}': 'Could not prepare the attachments: {error}',
+  'Pesan kosong.': 'The message is empty.',
 });

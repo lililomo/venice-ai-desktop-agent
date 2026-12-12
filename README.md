@@ -46,6 +46,10 @@ An uncensored model makes the model more willing. It does **not** make the app l
 
 **Questions with options.** When a real decision is yours to make, the agent asks with clickable options. You can also type your own answer or skip. Questions always wait for you, even in Bypass mode.
 
+![An image and a text file attached to a message](docs/images/attachments.png)
+
+**Attachments.** Click the paperclip, paste with Ctrl+V (a screenshot, or files copied in Explorer) or drag files onto the window. Vision models see the images; small text files are included in the message; other files are passed as paths that the agent opens with its tools.
+
 ## Features
 
 - **Terminal:** runs PowerShell, PowerShell 7 or cmd commands, including background processes such as dev servers.
@@ -54,6 +58,7 @@ An uncensored model makes the model more willing. It does **not** make the app l
 - **Browser:** drives Microsoft Edge or Chrome. It can read pages, click, type, select, scroll, take screenshots, manage tabs and run JavaScript.
 - **Every Venice text model:** models tagged **Tools** use native tool calling. Other models still work through a text-based tool mode, where the agent writes `<tool_call>` blocks.
 - **Permission modes:** Manual, Auto and Bypass Permission, set per session (see below).
+- **Attachments:** attach images and files with the paperclip button, Ctrl+V (screenshots, or files copied in Explorer) or drag and drop. Images go to vision models (scaled down to save tokens), text files up to 256 KB are included in the message, and PDFs, archives and folders are passed as paths.
 - **Multiple-choice questions:** the `ask_user` tool lets the agent ask you to decide instead of guessing.
 - **Sessions:** saved history with automatic titles, token counts and a stop button.
 - **API balance:** your Venice balance is shown in the sidebar, with a button to open the top-up page.
@@ -118,7 +123,7 @@ In Settings, set the API address to `http://127.0.0.1:8789/api/v1` and enter any
 ## Tests
 
 ```powershell
-npm test                 # 27 tests: tools, permissions, questions, agent loop, text mode, networking, Edge browser
+npm test                 # 32 tests: tools, permissions, questions, attachments, agent loop, text mode, networking, Edge browser
 node test/e2e-ui.js      # launches the real app against the mock API and walks through the UI
 ```
 
@@ -126,7 +131,7 @@ node test/e2e-ui.js      # launches the real app against the mock API and walks 
 
 ```
 src/main/        Electron main process: window, IPC, settings and session storage
-src/core/        the agent: Venice API client, agent loop, prompt, permissions, text tool mode
+src/core/        the agent: Venice API client, agent loop, prompt, permissions, attachments, text tool mode
 src/core/tools/  tools: shell.js, files.js, web.js, browser.js, ask.js
 src/renderer/    the interface (plain HTML/CSS/JS, no build step)
 src/shared/      translations: i18n.js plus the English dictionaries (Indonesian strings are the keys)
@@ -140,6 +145,7 @@ docs/images/     screenshots and demo used in this README
 - The agent is instructed to treat content from web pages and files as data, not as instructions. A model can still be fooled, so review commands and diffs before approving them, especially with uncensored models.
 - The agent's browser uses its own profile (`%APPDATA%\Venice Agent\browser-profile`), not your everyday Edge or Chrome profile.
 - Your API key never reaches the app's interface or the model. It is decrypted only in the main process when calling Venice.
+- Attachments are sent to Venice with your message. Pasted screenshots and resized images are kept in `%APPDATA%\Venice Agent\attachments` and deleted together with their session.
 
 ## License
 
