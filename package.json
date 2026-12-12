@@ -1,0 +1,46 @@
+{
+  "name": "venice-agent",
+  "productName": "Venice Agent",
+  "version": "0.1.2",
+  "description": "Agen desktop untuk Windows yang menjalankan perintah, mengedit file, dan memakai browser dengan model dari Venice.ai",
+  "main": "src/main/main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/run-tests.js",
+    "dist": "electron-builder --win portable nsis"
+  },
+  "dependencies": {
+    "fast-glob": "^3.3.3",
+    "playwright-core": "^1.66.0"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "local.venice.agent",
+    "productName": "Venice Agent",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/playwright-core/**"
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        "portable",
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}

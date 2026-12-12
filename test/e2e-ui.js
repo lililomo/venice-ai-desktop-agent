@@ -1,0 +1,196 @@
+'use strict';
+
+/*
+ * Launches the real desktop app against the mock API and walks through the main flow,
+ * saving screenshots.  node test/e2e-ui.js [output-folder]
+ */
+const { _electron: electron } = require('playwright-core');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { createMockServer } = require('./mock-venice');
+
+const outDir = process.argv[2] || path.join(os.tmpdir(), 'venice-agent-e2e');
+fs.mkdirSync(outDir, { recursive: true });
+
+async function launch(settings) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'venice-agent-data-'));
+  fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify(settings));
+  // VENICE_AGENT_EXE=dist\win-unpacked\Venice Agent.exe tests the packaged build instead.
+  const packaged = process.env.VENICE_AGENT_EXE;
+  const app = await electron.launch({
+    executablePath: packaged || require('electron'),
+    args: packaged ? [] : [path.join(__dirname, '..')],
+    env: { ...process.env, VENICE_AGENT_DATA_DIR: dataDir, VENICE_API_KEY: '' },
+  });
+  const win = await app.firstWindow();
+  await win.setViewportSize({ width: 1280, height: 800 }).catch(() => {});
+  const errors = [];
+  win.on('pageerror', (e) => errors.push(e.message));
+  win.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  return { app, win, dataDir, errors };
+}
+
+(async () => {
+  const { server } = createMockServer();
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${server.address().port}/api/v1`;
+  const workdir = fs.mkdtempSync(path.join(os.tmpdir(), 'venice-agent-work-'));
+  fs.writeFileSync(path.join(workdir, 'README.md'), '# Proyek contoh\n');
+  const shot = (win, name) => win.screenshot({ path: path.join(outDir, name) });
+  const step = (s) => console.log(`• ${s}`);
+
+  // 1) First start without an API key.
+  {
+    const { app, win, errors } = await launch({ baseUrl });
+    await win.waitForSelector('.welcome');
+    await win.waitForSelector('#banner:not([hidden])');
+    step('tanpa API key: banner tampil');
+    await shot(win, '1-tanpa-key.png');
+    await win.click('#banner button');
+    await win.waitForSelector('#settings-modal:not([hidden])');
+    await shot(win, '2-pengaturan.png');
+    await win.fill('#set-apikey', 'test-key');
+    await win.click('#set-test');
+    await win.waitForFunction(() => /Terhubung/.test(document.querySelector('#set-test-result').textContent), null, { timeout: 10000 });
+    step(`uji koneksi: ${await win.textContent('#set-test-result')}`);
+    await win.click('#settings-save');
+    await win.waitForSelector('#banner', { state: 'hidden' });
+    step('key disimpan, banner hilang');
+    await win.waitForSelector('#balance:not([hidden])');
+    step(`saldo (key biasa, belum ada permintaan): ${await win.textContent('#balance-amount')}`);
+    if (errors.length) throw new Error(`Error di jendela: ${errors.join(' | ')}`);
+    await app.close();
+  }
+
+  // 2) Normal use with a key and a working folder.
+  {
+    const { app, win, errors } = await launch({ baseUrl, apiKeyPlain: 'test-key', defaultModel: 'mock-tools', lastWorkdir: workdir, browserHeadless: true });
+    await win.waitForSelector('.welcome');
+    await win.waitForFunction(() => document.querySelector('#model-btn').textContent.includes('Mock Tools'));
+    await shot(win, '3-awal.png');
+
+    await win.click('#model-btn');
+    await win.waitForSelector('.m-row');
+    step(`model tersedia: ${(await win.$$eval('.m-row .m-name', (n) => n.map((x) => x.textContent))).join(', ')}`);
+    await shot(win, '4-pilih-model.png');
+    await win.keyboard.press('Escape');
+
+    await win.fill('#input', 'jalankan sesuatu');
+    await win.press('#input', 'Enter');
+    await win.waitForSelector('.tool.waiting .perm');
+    step('agen meminta izin menjalankan perintah');
+    await shot(win, '5-minta-izin.png');
+    await win.click('.perm [data-act="allow"]');
+    await win.waitForSelector('.tool.done');
+    await win.waitForFunction(() => (document.querySelector('.msg.assistant:last-child .md') || {}).textContent?.includes('perintah berhasil'), null, { timeout: 10000 });
+    await win.click('.tool-head');
+    step('perintah dijalankan, jawaban akhir tampil');
+    await win.waitForFunction(() => document.querySelector('#balance-amount').textContent === '$12.35', null, { timeout: 5000 });
+    step(`saldo dari header jawaban: ${await win.textContent('#balance-amount')} (${await win.textContent('#balance-detail')})`);
+    await shot(win, '6-selesai.png');
+
+    const sessions = await win.$$eval('.s-item .t', (n) => n.map((x) => x.textContent));
+    step(`riwayat sesi: ${sessions.join(', ')}`);
+
+    // Browser tool running inside the Electron main process.
+    await win.fill('#input', 'buka browser');
+    await win.press('#input', 'Enter');
+    await win.waitForFunction(() => document.querySelectorAll('.tool.done').length >= 2, null, { timeout: 60000 });
+    await win.waitForFunction(() => document.querySelectorAll('.msg.assistant .md').length >= 2, null, { timeout: 10000 });
+    const browserOut = await win.evaluate(() => {
+      const s = document.querySelectorAll('.tool');
+      return s[s.length - 1].className;
+    });
+    step(`alat browser dari dalam aplikasi: ${browserOut.includes('done') ? 'berhasil' : browserOut}`);
+    await win.locator('.tool-head').last().click();
+    await shot(win, '6b-browser.png');
+
+    // A confirmation already on screen is settled when switching the session to Auto.
+    win.on('dialog', (d) => d.accept());
+    const doneCount = () => win.evaluate(() => document.querySelectorAll('.tool.done').length);
+    let before = await doneCount();
+    await win.fill('#input', 'jalankan sesuatu');
+    await win.press('#input', 'Enter');
+    await win.waitForSelector('.tool.waiting .perm');
+    await win.selectOption('#perm-mode', 'auto');
+    await win.waitForFunction((n) => !document.querySelector('.tool.waiting') && document.querySelectorAll('.tool.done').length > n, before, { timeout: 15000 });
+    step('izin yang sedang menunggu langsung berjalan setelah beralih ke Auto');
+
+    // A question with options: answered by clicking an option.
+    await win.waitForFunction(() => !document.querySelector('#send-btn').classList.contains('stop'));
+    await win.fill('#input', 'tanya saya dulu');
+    await win.press('#input', 'Enter');
+    await win.waitForSelector('.ask .ask-opt');
+    await shot(win, '6c-pertanyaan.png');
+    await win.click('.ask-opt[data-value="Python"]');
+    await win.waitForFunction(() => /The user answered: Python/.test(document.querySelector('#messages').textContent), null, { timeout: 10000 });
+    step('pertanyaan pilihan dijawab dengan klik opsi');
+
+    // Bypass: the command runs without any confirmation...
+    await win.waitForFunction(() => !document.querySelector('#send-btn').classList.contains('stop'));
+    await win.selectOption('#perm-mode', 'bypass');
+    await win.waitForFunction(() => document.querySelector('#perm-mode').classList.contains('bypass'));
+    before = await doneCount();
+    await win.fill('#input', 'jalankan sesuatu');
+    await win.press('#input', 'Enter');
+    await win.waitForFunction((n) => document.querySelectorAll('.tool.done').length > n, before, { timeout: 15000 });
+    await win.waitForFunction(() => !document.querySelector('#send-btn').classList.contains('stop'));
+    if (await win.$('.perm')) throw new Error('Bypass masih meminta izin');
+    step('Bypass: perintah langsung jalan tanpa konfirmasi');
+
+    // ...but a question still waits for the user.
+    await win.fill('#input', 'tanya lagi');
+    await win.press('#input', 'Enter');
+    await win.waitForSelector('.ask .ask-opt');
+    await win.click('.ask [data-act="answer-skip"]');
+    await win.waitForFunction(() => /skipped this question/.test(document.querySelector('#messages').textContent), null, { timeout: 10000 });
+    step('Bypass: pertanyaan pilihan tetap menunggu jawaban (dilewati manual)');
+    await shot(win, '6d-bypass.png');
+
+    // Text-mode model in a new session.
+    await win.keyboard.press('Control+N');
+    await win.waitForSelector('.welcome');
+    await win.click('#model-btn');
+    await win.click('.m-row[data-model="mock-text"]');
+    await win.fill('#input', 'lihat folder');
+    await win.press('#input', 'Enter');
+    await win.waitForFunction(() => /Isi folder sudah saya lihat/.test(document.querySelector('#messages').textContent), null, { timeout: 10000 });
+    step('model tanpa tool calling bawaan bekerja lewat mode teks');
+    await shot(win, '7-mode-teks.png');
+
+    if (errors.length) throw new Error(`Error di jendela: ${errors.join(' | ')}`);
+    await app.close();
+  }
+
+  // 3) Admin key: full balance from GET /billing/balance.
+  {
+    const { app, win, errors } = await launch({ baseUrl, apiKeyPlain: 'admin-key', defaultModel: 'mock-tools', lastWorkdir: workdir });
+    await win.waitForFunction(() => document.querySelector('#balance-amount').textContent === '$5.20', null, { timeout: 10000 });
+    step(`saldo admin key: ${await win.textContent('#balance-amount')} (${await win.textContent('#balance-detail')})`);
+    await shot(win, '8-saldo-admin.png');
+    if (errors.length) throw new Error(`Error di jendela: ${errors.join(' | ')}`);
+    await app.close();
+  }
+
+  // 4) No balance left: the model call answers 402.
+  {
+    const { app, win, errors } = await launch({ baseUrl, apiKeyPlain: 'broke-key', defaultModel: 'mock-tools', lastWorkdir: workdir });
+    await win.waitForSelector('.welcome');
+    await win.waitForFunction(() => document.querySelector('#model-btn').textContent.includes('Mock Tools'));
+    await win.fill('#input', 'jalankan sesuatu');
+    await win.press('#input', 'Enter');
+    await win.waitForSelector('.notice.error', { timeout: 10000 });
+    await win.waitForFunction(() => document.querySelector('#balance-amount').textContent === 'Saldo habis', null, { timeout: 5000 });
+    step(`402: ${await win.textContent('#balance-amount')} (${await win.textContent('#balance-detail')})`);
+    await shot(win, '9-saldo-habis.png');
+    if (errors.length) throw new Error(`Error di jendela: ${errors.join(' | ')}`);
+    await app.close();
+  }
+
+  server.close();
+  console.log(`\nSemua langkah UI berhasil. Screenshot: ${outDir}`);
+})().catch((e) => {
+  console.error(`GAGAL: ${e.stack || e}`);
+  process.exit(1);
+});

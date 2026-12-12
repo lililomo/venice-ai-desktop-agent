@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'none'">
+  <title>Venice Agent</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <div class="brand drag"><span class="brand-logo" data-icon="logo"></span><span>Venice Agent</span></div>
+      <button id="btn-new" class="btn-new" type="button"><span data-icon="plus"></span> Sesi baru <kbd>Ctrl+N</kbd></button>
+      <div class="side-label">Riwayat</div>
+      <nav id="session-list"></nav>
+      <div class="side-footer">
+        <div id="balance" class="balance" hidden>
+          <div class="bal-head">
+            <span data-icon="wallet"></span>
+            <span class="bal-label">Saldo API</span>
+            <button id="balance-refresh" class="bal-btn" type="button" title="Perbarui saldo"><span data-icon="refresh"></span></button>
+            <button id="balance-topup" class="bal-btn" type="button" title="Isi saldo di venice.ai/settings/api"><span data-icon="external"></span></button>
+          </div>
+          <div id="balance-amount" class="bal-amount"></div>
+          <div id="balance-detail" class="bal-detail"></div>
+        </div>
+        <button id="btn-settings" class="side-btn" type="button"><span data-icon="settings"></span> Pengaturan</button>
+      </div>
+    </aside>
+
+    <main id="main">
+      <header id="topbar" class="drag">
+        <div class="top-left">
+          <div id="session-title" class="session-title no-drag" title="Klik dua kali untuk mengganti nama"></div>
+          <button id="workdir-chip" class="chip no-drag" type="button" title="Buka folder di File Explorer"></button>
+        </div>
+        <div class="top-right no-drag">
+          <label class="perm-wrap" title="Seberapa bebas agen bertindak tanpa bertanya">
+            <span data-icon="shield"></span>
+            <select id="perm-mode">
+              <option value="manual">Manual</option>
+              <option value="auto">Auto</option>
+              <option value="bypass">Bypass Permission</option>
+            </select>
+          </label>
+        </div>
+      </header>
+
+      <div id="banner" hidden></div>
+      <section id="messages" aria-live="polite"></section>
+
+      <footer id="composer">
+        <div class="composer-box">
+          <textarea id="input" rows="1" placeholder="Minta agen melakukan sesuatu…" spellcheck="false"></textarea>
+          <div class="composer-bar">
+            <button id="model-btn" class="model-btn" type="button"></button>
+            <span id="mode-note" class="mode-note" hidden></span>
+            <span class="spacer"></span>
+            <span id="usage" class="usage"></span>
+            <span class="hint">Enter kirim · Shift+Enter baris baru</span>
+            <button id="send-btn" class="send-btn" type="button" title="Kirim"></button>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <div id="model-popover" class="popover" hidden>
+    <div class="pop-head">
+      <input id="model-search" type="search" placeholder="Cari model…" spellcheck="false">
+      <button id="model-refresh" class="icon-btn" type="button" title="Muat ulang daftar model"><span data-icon="refresh"></span></button>
+    </div>
+    <div id="model-list" class="model-list"></div>
+    <div class="pop-foot">
+      <div class="manual">
+        <input id="model-manual" type="text" placeholder="atau ketik ID model manual" spellcheck="false">
+        <button id="model-manual-btn" class="btn small" type="button">Pakai</button>
+      </div>
+      <div class="muted tiny">Label <b>Alat</b> = mendukung tool calling bawaan (paling andal). Model lain memakai mode alat berbasis teks.</div>
+    </div>
+  </div>
+
+  <div id="settings-modal" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-labelledby="settings-title">
+      <div class="modal-head">
+        <h2 id="settings-title">Pengaturan</h2>
+        <button class="icon-btn" type="button" data-close title="Tutup"><span data-icon="x"></span></button>
+      </div>
+      <form id="settings-form" class="modal-body" autocomplete="off">
+        <h3>Koneksi Venice</h3>
+        <label class="field">
+          <span>API key</span>
+          <div class="row">
+            <input id="set-apikey" type="password" placeholder="Tempel API key Venice di sini" spellcheck="false">
+            <button id="set-apikey-show" class="btn small" type="button">Lihat</button>
+            <button id="set-apikey-clear" class="btn small ghost" type="button">Hapus</button>
+          </div>
+          <small id="set-apikey-status" class="muted"></small>
+        </label>
+        <label class="field">
+          <span>Alamat API</span>
+          <input id="set-baseurl" type="text" spellcheck="false">
+        </label>
+        <div class="row">
+          <button id="set-test" class="btn" type="button"><span data-icon="refresh"></span> Simpan &amp; uji koneksi</button>
+          <span id="set-test-result" class="muted"></span>
+        </div>
+
+        <h3>Agen</h3>
+        <div class="grid2">
+          <label class="field">
+            <span>Izin bawaan untuk sesi baru</span>
+            <select id="set-perm">
+              <option value="manual">Manual: setiap aksi ditanya (disarankan)</option>
+              <option value="auto">Auto: aksi berbahaya saja yang ditanya</option>
+              <option value="bypass">Bypass Permission: tidak pernah ditanya</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Cara memanggil alat</span>
+            <select id="set-toolmode">
+              <option value="auto">Otomatis (bawaan jika model mendukung)</option>
+              <option value="native">Selalu tool calling bawaan</option>
+              <option value="text">Selalu mode teks</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Shell untuk perintah</span>
+            <select id="set-shell">
+              <option value="powershell">Windows PowerShell 5.1</option>
+              <option value="pwsh">PowerShell 7 (pwsh)</option>
+              <option value="cmd">Command Prompt (cmd)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Batas langkah per pesan</span>
+            <input id="set-maxsteps" type="number" min="1" max="500">
+          </label>
+          <label class="field">
+            <span>Temperature (kosong = bawaan model)</span>
+            <input id="set-temp" type="number" min="0" max="2" step="0.1" placeholder="bawaan">
+          </label>
+          <label class="field">
+            <span>Maks token jawaban (kosong = bawaan)</span>
+            <input id="set-maxtokens" type="number" min="1" placeholder="bawaan">
+          </label>
+          <label class="field">
+            <span>Web search Venice</span>
+            <select id="set-websearch">
+              <option value="off">Mati</option>
+              <option value="auto">Otomatis</option>
+              <option value="on">Selalu</option>
+            </select>
+          </label>
+          <label class="field check">
+            <input id="set-venice-prompt" type="checkbox">
+            <span>Sertakan system prompt bawaan Venice</span>
+          </label>
+        </div>
+
+        <h3>Browser</h3>
+        <div class="grid2">
+          <label class="field check">
+            <input id="set-browser-enabled" type="checkbox">
+            <span>Aktifkan alat browser</span>
+          </label>
+          <label class="field check">
+            <input id="set-headless" type="checkbox">
+            <span>Sembunyikan jendela browser (headless)</span>
+          </label>
+          <label class="field">
+            <span>Browser yang dipakai</span>
+            <select id="set-browser">
+              <option value="msedge">Microsoft Edge</option>
+              <option value="chrome">Google Chrome</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Path browser lain (opsional)</span>
+            <input id="set-browserpath" type="text" placeholder="C:\…\browser.exe" spellcheck="false">
+          </label>
+        </div>
+        <small class="muted">Browser agen memakai profil terpisah dari browser Anda sehari-hari. Login yang Anda lakukan di jendela itu tetap tersimpan untuk sesi berikutnya.</small>
+
+        <h3>Instruksi tambahan</h3>
+        <label class="field">
+          <span>Selalu disertakan untuk agen (misalnya gaya kerja, bahasa, aturan proyek)</span>
+          <textarea id="set-instructions" rows="4" spellcheck="false"></textarea>
+        </label>
+        <small class="muted">Tips: file <code>VENICE.md</code> atau <code>AGENTS.md</code> di folder kerja juga otomatis dibaca sebagai instruksi proyek.</small>
+      </form>
+      <div class="modal-foot">
+        <span id="app-info" class="muted tiny"></span>
+        <span class="spacer"></span>
+        <button class="btn ghost" type="button" data-close>Batal</button>
+        <button id="settings-save" class="btn primary" type="button">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" role="status"></div>
+
+  <script src="icons.js"></script>
+  <script src="markdown.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

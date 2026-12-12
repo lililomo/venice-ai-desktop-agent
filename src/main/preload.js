@@ -1,0 +1,28 @@
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('api', {
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  setSettings: (partial) => ipcRenderer.invoke('settings:set', partial),
+  listModels: (opts) => ipcRenderer.invoke('models:list', opts),
+  getBalance: (opts) => ipcRenderer.invoke('billing:balance', opts),
+  pickFolder: (defaultPath) => ipcRenderer.invoke('dialog:pickFolder', defaultPath),
+  listSessions: () => ipcRenderer.invoke('sessions:list'),
+  getSession: (id) => ipcRenderer.invoke('sessions:get', id),
+  createSession: (opts) => ipcRenderer.invoke('sessions:create', opts),
+  updateSession: (id, changes) => ipcRenderer.invoke('sessions:update', id, changes),
+  deleteSession: (id) => ipcRenderer.invoke('sessions:delete', id),
+  send: (id, text) => ipcRenderer.invoke('agent:send', id, text),
+  stop: (id) => ipcRenderer.invoke('agent:stop', id),
+  respondPermission: (requestId, decision, feedback) => ipcRenderer.invoke('permission:respond', requestId, decision, feedback),
+  answerQuestion: (requestId, answer) => ipcRenderer.invoke('question:answer', requestId, answer),
+  openPath: (p) => ipcRenderer.invoke('shell:openPath', p),
+  openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
+  appInfo: () => ipcRenderer.invoke('app:info'),
+  onEvent: (cb) => {
+    const handler = (_e, ev) => cb(ev);
+    ipcRenderer.on('agent:event', handler);
+    return () => ipcRenderer.removeListener('agent:event', handler);
+  },
+});
