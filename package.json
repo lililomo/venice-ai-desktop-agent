@@ -5,6 +5,7 @@
   "description": "Agen desktop untuk Windows yang menjalankan perintah, mengedit file, dan memakai browser dengan model dari Venice.ai",
   "main": "src/main/main.js",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "start": "electron .",
     "test": "node test/run-tests.js",

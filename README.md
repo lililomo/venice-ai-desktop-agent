@@ -84,3 +84,7 @@ test/            server tiruan, tes unit/integrasi, tes UI
 - Agen menjalankan perintah sungguhan di komputer Anda. Biarkan mode **Manual** aktif sampai Anda yakin dengan model yang dipakai. Pakai **Bypass Permission** hanya di folder yang isinya boleh rusak.
 - Browser agen memakai profil terpisah (`%APPDATA%\venice-agent\browser-profile`), bukan profil Edge/Chrome harian Anda.
 - Model open-weight bisa salah langkah. Periksa diff dan perintah sebelum menyetujuinya.
+
+## Lisensi
+
+[MIT](LICENSE). Proyek ini tidak resmi dan tidak berafiliasi dengan Venice.ai.
