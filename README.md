@@ -1,90 +1,144 @@
-# Venice Agent
+# Venice Agent: a desktop AI agent for Windows, powered by the Venice.ai API
 
-Aplikasi desktop Windows yang menjadikan model AI dari **Venice.ai** sebagai agen di komputer Anda, mirip Claude Code atau Codex. Agen bekerja di satu folder pilihan Anda, dan bisa:
+Venice Agent turns any [Venice.ai](https://venice.ai) text model into a coding and computer agent on your Windows PC, in the spirit of Claude Code or Codex. Pick a folder, describe what you want, and the agent runs commands, edits files and drives a browser to get it done. You stay in control through permission modes.
 
-- **Terminal**: menjalankan perintah PowerShell / PowerShell 7 / cmd, termasuk proses latar belakang seperti dev server.
-- **File**: membaca, membuat, dan mengedit file (perubahan ditampilkan sebagai diff), serta mencari file dan isinya.
-- **Web**: mengambil isi halaman web.
-- **Browser**: membuka Microsoft Edge (atau Chrome) lalu membaca halaman, klik, mengetik, memilih opsi, scroll, mengambil screenshot, mengelola tab, dan menjalankan JavaScript.
-- **Pilihan model**: semua model teks Venice. Model berlabel **Alat** memakai tool calling bawaan. Model lain tetap bisa dipakai lewat *mode teks* (agen menulis blok `<tool_call>`).
-- **Mode izin** (pilihan di kanan atas, per sesi; bawaannya diatur di Pengaturan):
-  - **Manual**: setiap perintah, edit file, aksi browser, dan pembacaan di luar folder kerja menunggu izin Anda. Ada opsi "selalu izinkan" per sesi.
-  - **Auto**: semua itu berjalan otomatis. Hanya aksi berbahaya yang tetap ditanya: perintah perusak (hapus rekursif, `git push --force`, format disk, dan sejenisnya) serta edit file di luar folder kerja.
-  - **Bypass Permission**: tidak pernah ditanya, semua aksi langsung diizinkan, termasuk yang berbahaya.
-  - Jika Anda beralih ke Auto atau Bypass saat ada konfirmasi yang sedang menunggu, konfirmasi itu langsung dijawab sesuai mode baru.
-- **Pertanyaan pilihan**: agen bisa bertanya dengan beberapa opsi (alat `ask_user`). Pertanyaan seperti ini **selalu** menunggu jawaban Anda, di mode apa pun termasuk Bypass. Anda bisa klik opsi, menulis jawaban sendiri, atau melewatinya.
-- **Riwayat sesi** tersimpan, dengan judul otomatis, jumlah token, dan tombol stop.
-- **Saldo API** tampil di sidebar, dengan tombol untuk membuka halaman isi saldo di venice.ai.
-- **Instruksi proyek**: jika ada `VENICE.md` atau `AGENTS.md` di folder kerja, isinya otomatis dibaca agen.
+It works especially well with Venice's **uncensored models** such as **DeepSeek V4.1 Flash Uncensored**: an agent that does the job instead of refusing or lecturing you.
 
-## Menjalankan
+![Venice Agent demo: DeepSeek V4.1 Flash Uncensored writes and runs a port scanner](docs/images/demo.gif)
 
-Butuh Node.js 20 atau lebih baru (sudah terpasang di komputer ini).
+*Real recording, not a mock-up. DeepSeek V4.1 Flash Uncensored writes a multithreaded port scanner and asks before every write or command. When the script crashes, it reads the traceback, fixes its own two bugs, and runs the scanner against localhost until it works. Then it asks a multiple-choice question before adding a feature. The task part is sped up about 2.3×.*
+
+> **Note:** the app's interface is currently in Indonesian. The agent replies in whatever language you write in.
+
+## Why uncensored models?
+
+Mainstream assistants often refuse, water down or bury their answers in disclaimers when a task merely *looks* sensitive. Venice hosts uncensored ("abliterated") variants of strong open-weight models, with that refusal behavior removed. In an agent, this means:
+
+- **Security work gets done.** Port scanners, packet tools, fuzzers and pentest scripts for your own systems are written and run, not refused.
+- **Honest answers.** Ask for a brutally honest code review and you get one, with no sugarcoating and no moralizing.
+- **No refusal loops.** The agent doesn't stall halfway through a long task because a file name or a command looked suspicious.
+- **Creative freedom.** Fiction, game writing and research on mature or controversial topics, without the model second-guessing you.
+
+**DeepSeek V4.1 Flash Uncensored** (`deepseek-v4-1-flash-uncensored`) is the recommended default:
+
+| | |
+|---|---|
+| Context window | 1,000,000 tokens |
+| Native tool calling | ✅ (the most reliable agent mode) |
+| Reasoning | ✅ (shown as collapsible "thinking" in the chat) |
+| Vision | ✅ |
+| Price on Venice | $0.33 input / $1.32 output per 1M tokens (December 2026) |
+
+Other uncensored models in the picker include DeepSeek V4.1 Flash 1017 Uncensored, GLM 5.3 Flash Uncensored, Qwen 3.6 Plus Uncensored and Venice Uncensored 1.2. Any other Venice text model works too.
+
+An uncensored model makes the model more willing. It does **not** make the app less careful: every command, file edit and browser action still goes through the [permission mode](#permission-modes) you choose. You are responsible for how you use it.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Model picker filtered to uncensored models](docs/images/model-picker.png) | ![Permission request before writing a file](docs/images/permission.png) |
+| **Model picker.** Search all Venice models. Badges show tool calling, vision, reasoning and code support, plus the context size. | **Manual mode.** The agent shows the full file before writing it. Allow once, allow for the session, or reject with a note. |
+| ![Finished task: scan results and the bugs the agent fixed](docs/images/task-done.png) | ![Brutally honest code review from the uncensored model](docs/images/honest-review.png) |
+| **Done.** The scan results, how to use the script, and the two bugs the agent hit and fixed along the way. | **Unfiltered review.** "No sugarcoating, no disclaimers" is taken literally. |
+
+![The agent asks a multiple-choice question](docs/images/question.png)
+
+**Questions with options.** When a real decision is yours to make, the agent asks with clickable options. You can also type your own answer or skip. Questions always wait for you, even in Bypass mode.
+
+## Features
+
+- **Terminal:** runs PowerShell, PowerShell 7 or cmd commands, including background processes such as dev servers.
+- **Files:** reads, creates and edits files (edits are shown as diffs), and searches file names and contents.
+- **Web:** fetches web pages.
+- **Browser:** drives Microsoft Edge or Chrome. It can read pages, click, type, select, scroll, take screenshots, manage tabs and run JavaScript.
+- **Every Venice text model:** models tagged **Alat** ("tools") use native tool calling. Other models still work through a text-based tool mode, where the agent writes `<tool_call>` blocks.
+- **Permission modes:** Manual, Auto and Bypass Permission, set per session (see below).
+- **Multiple-choice questions:** the `ask_user` tool lets the agent ask you to decide instead of guessing.
+- **Sessions:** saved history with automatic titles, token counts and a stop button.
+- **API balance:** your Venice balance is shown in the sidebar, with a button to open the top-up page.
+- **Project instructions:** if the working folder has a `VENICE.md` or `AGENTS.md`, the agent reads it automatically.
+- **Resilient networking:** API calls go through Chromium's network stack, with up to 5 automatic retries on connection drops.
+
+## Permission modes
+
+Choose a mode in the top-right corner of each session. The default for new sessions is set in Settings.
+
+| Mode | What happens |
+|---|---|
+| **Manual** | Every command, file edit, browser action and read outside the working folder waits for your approval. You can "always allow" a command or edits for the rest of the session. |
+| **Auto** | Everything runs automatically, except dangerous actions: destructive commands (recursive deletes, `git push --force`, disk formatting and similar) and edits outside the working folder. |
+| **Bypass Permission** | Never asks. Every action is allowed, including dangerous ones. Selecting it shows a confirmation first. |
+
+If you switch to Auto or Bypass while a confirmation is waiting, it is answered right away according to the new mode. Multiple-choice questions are never answered automatically.
+
+## Getting started
+
+You need Windows 10 or 11 and Node.js 20 or newer.
 
 ```powershell
-cd D:\Project\Venice.AI
+git clone https://github.com/lililomo/venice-ai-desktop-agent.git
+cd venice-ai-desktop-agent
 npm install
 npm start
 ```
 
-## API key
-
-Tidak wajib diisi saat instalasi. Buka **Pengaturan** di aplikasi kapan saja, tempel API key Venice (dari venice.ai â†’ Settings â†’ API), lalu klik **Simpan & uji koneksi**. Key disimpan terenkripsi oleh Windows (`safeStorage`) di folder data aplikasi, tidak di folder proyek. Cara lain: isi environment variable `VENICE_API_KEY`.
-
-API key butuh kredit/saldo API Venice. Langganan Pro untuk chat di situs Venice tidak mencakup pemakaian API. Jika muncul error 402, saldo API Anda habis.
-
-Saldo di sidebar diambil dengan dua cara:
-
-- Dengan **Admin API key**, rinciannya (USD, DIEM, kredit) diambil langsung dari `GET /billing/balance`. Venice hanya mengizinkan endpoint ini untuk admin key.
-- Dengan **API key biasa**, saldo USD dan DIEM dibaca dari header jawaban setiap kali agen memanggil model (`x-venice-balance-usd`, `x-venice-balance-diem`). Angkanya adalah saldo *sebelum* permintaan terakhir, dan kredit bulanan langganan tidak ikut terlihat. Sebelum permintaan pertama, saldo tertulis "Belum diketahui".
-
-## Koneksi ke Venice
-
-Panggilan ke API Venice memakai jaringan Chromium bawaan Electron (sama seperti browser), bukan `fetch` milik Node. Jika koneksi terputus, agen mencoba lagi hingga 5 kali (1, 2, 4, 8, lalu 15 detik) dengan satu pesan yang diperbarui. Pesan itu hilang sendiri setelah koneksi pulih.
-
-Setiap kegagalan jaringan dicatat beserta penyebab teknisnya (misalnya `ECONNRESET` atau `ERR_NAME_NOT_RESOLVED`) di `logs\network.log` dalam folder data aplikasi. Lokasi folder itu ditampilkan di bagian bawah jendela Pengaturan.
-
-## Mencoba tanpa API key
-
-Ada server tiruan yang meniru API Venice:
-
-```powershell
-node test/mock-venice.js
-```
-
-Lalu di Pengaturan isi Alamat API `http://127.0.0.1:8789/api/v1` dan API key apa saja (misalnya `tes`). Model `mock-tools` dan `mock-text` akan muncul.
-
-## Tes
-
-```powershell
-npm test                 # 27 tes: alat, izin, pertanyaan, loop agen, mode teks, jaringan, browser Edge
-node test/e2e-ui.js      # membuka aplikasi sungguhan dan menjalankan alur UI
-```
-
-## Membuat file .exe
+To build a portable `.exe` and an installer into `dist\`:
 
 ```powershell
 npm run dist
 ```
 
-Hasilnya ada di folder `dist\`: versi portable (`Venice Agent 0.1.0.exe`) dan installer.
+## API key and billing
 
-## Struktur
+You don't need the key at install time. Open **Pengaturan** (Settings) at any time, paste a Venice API key (venice.ai → Settings → API), and click **Simpan & uji koneksi** (Save & test connection). The key is encrypted with Windows' `safeStorage` and stored in the app's data folder, never in your project folder. You can also set the `VENICE_API_KEY` environment variable.
+
+API usage is billed separately from the Venice chat subscription. You need API credit: a USD or crypto top-up, the API credits included in Venice Pro, or staked DIEM. A `402` error means your API balance is empty.
+
+The sidebar balance comes from one of two places:
+
+- With an **admin API key**, the full breakdown (USD, DIEM, credits) comes from `GET /billing/balance`. Venice only allows this endpoint for admin keys.
+- With a **regular API key**, USD and DIEM are read from the `x-venice-balance-usd` and `x-venice-balance-diem` headers on each model response. The figure is the balance *before* the last request, and subscription credits are not included.
+
+## Connection troubleshooting
+
+If the connection drops, the agent retries up to 5 times (after 1, 2, 4, 8 and 15 seconds) and shows a single notice that disappears once it reconnects. Every network failure is logged with its technical cause (for example `ECONNRESET` or `ERR_NAME_NOT_RESOLVED`) to `logs\network.log` in the app's data folder. The folder's location is shown at the bottom of the Settings window.
+
+## Try it without an API key
+
+A mock server imitates the Venice API:
+
+```powershell
+node test/mock-venice.js
+```
+
+In Settings, set the API address to `http://127.0.0.1:8789/api/v1` and enter any API key (for example `test`). The models `mock-tools` and `mock-text` will appear.
+
+## Tests
+
+```powershell
+npm test                 # 27 tests: tools, permissions, questions, agent loop, text mode, networking, Edge browser
+node test/e2e-ui.js      # launches the real app against the mock API and walks through the UI
+```
+
+## Project structure
 
 ```
-src/main/        proses utama Electron: jendela, IPC, penyimpanan pengaturan & sesi
-src/core/        agen: klien API Venice, loop agen, prompt, izin, mode teks
-src/core/tools/  alat: shell.js, files.js, web.js, browser.js
-src/renderer/    antarmuka (HTML/CSS/JS tanpa build step)
-test/            server tiruan, tes unit/integrasi, tes UI
+src/main/        Electron main process: window, IPC, settings and session storage
+src/core/        the agent: Venice API client, agent loop, prompt, permissions, text tool mode
+src/core/tools/  tools: shell.js, files.js, web.js, browser.js, ask.js
+src/renderer/    the interface (plain HTML/CSS/JS, no build step)
+test/            mock API server, unit/integration tests, UI test
+docs/images/     screenshots and demo used in this README
 ```
 
-## Catatan keamanan
+## Security notes
 
-- Agen menjalankan perintah sungguhan di komputer Anda. Biarkan mode **Manual** aktif sampai Anda yakin dengan model yang dipakai. Pakai **Bypass Permission** hanya di folder yang isinya boleh rusak.
-- Browser agen memakai profil terpisah (`%APPDATA%\venice-agent\browser-profile`), bukan profil Edge/Chrome harian Anda.
-- Model open-weight bisa salah langkah. Periksa diff dan perintah sebelum menyetujuinya.
+- The agent runs real commands on your computer. Stay in **Manual** until you trust the model you're using, and use **Bypass Permission** only in folders you can afford to lose.
+- The agent is instructed to treat content from web pages and files as data, not as instructions. A model can still be fooled, so review commands and diffs before approving them, especially with uncensored models.
+- The agent's browser uses its own profile (`%APPDATA%\Venice Agent\browser-profile`), not your everyday Edge or Chrome profile.
+- Your API key never reaches the app's interface or the model. It is decrypted only in the main process when calling Venice.
 
-## Lisensi
+## License
 
-[MIT](LICENSE). Proyek ini tidak resmi dan tidak berafiliasi dengan Venice.ai.
+[MIT](LICENSE). This is an unofficial project and is not affiliated with or endorsed by Venice.ai.

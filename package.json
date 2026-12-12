@@ -2,7 +2,7 @@
   "name": "venice-agent",
   "productName": "Venice Agent",
   "version": "0.1.2",
-  "description": "Agen desktop untuk Windows yang menjalankan perintah, mengedit file, dan memakai browser dengan model dari Venice.ai",
+  "description": "Desktop AI agent for Windows powered by the Venice.ai API: runs commands, edits files and drives a browser, with uncensored models such as DeepSeek V4.1 Flash Uncensored",
   "main": "src/main/main.js",
   "private": true,
   "license": "MIT",
