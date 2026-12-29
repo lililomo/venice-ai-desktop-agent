@@ -80,7 +80,9 @@ If you switch to Auto or Bypass while a confirmation is waiting, it is answered 
 
 ## Getting started
 
-You need Windows 10 or 11 and Node.js 20 or newer.
+**Download:** get the installer or the portable `.exe` from the [latest release](https://github.com/lililomo/venice-ai-desktop-agent/releases/latest). You need 64-bit Windows 10 or 11. The files are not code-signed, so Windows SmartScreen may show a warning; choose **More info → Run anyway** if you trust the download.
+
+**Run from source:** you need Node.js 20 or newer.
 
 ```powershell
 git clone https://github.com/lililomo/venice-ai-desktop-agent.git
