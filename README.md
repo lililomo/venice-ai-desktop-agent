@@ -2,11 +2,11 @@
 
 Venice Agent turns any [Venice.ai](https://venice.ai) text model into a coding and computer agent on your Windows PC, in the spirit of Claude Code or Codex. Pick a folder, describe what you want, and the agent runs commands, edits files and drives a browser to get it done. You stay in control through permission modes.
 
-It works especially well with Venice's **uncensored models** such as **DeepSeek V4.1 Flash Uncensored**: an agent that does the job instead of refusing or lecturing you.
+It works especially well with Venice's **uncensored models** such as **DeepSeek V4.1 Flash Unrestricted** (formerly DeepSeek V4.1 Flash Uncensored): an agent that does the job instead of refusing or lecturing you.
 
-![Venice Agent demo: DeepSeek V4.1 Flash Uncensored writes and runs a port scanner](docs/images/demo.gif)
+![Venice Agent demo: DeepSeek V4.1 Flash Unrestricted writes and runs a port scanner in a project folder](docs/images/demo.gif)
 
-*Real recording, not a mock-up. DeepSeek V4.1 Flash Uncensored writes a multithreaded port scanner, asks before writing the file, and runs it against localhost. In a new session it gives a brutally honest review of its own code, then asks a multiple-choice question before adding a feature. Sped up 1.2× for the task and 4× for the review.*
+*Real recording, not a mock-up. In the project folder `net-tools`, DeepSeek V4.1 Flash Unrestricted writes a multithreaded port scanner, asks before every file edit and command, runs it against localhost, and saves what it learned in `VENICE.md`. In a new session it tests its own code and reviews it brutally honestly, then asks a multiple-choice question before adding a feature. Sped up 1.2× for the task and 6× for the review.*
 
 The interface is available in **English** and **Indonesian** (Settings → Language). The agent replies in whatever language you write in.
 
@@ -19,7 +19,9 @@ Mainstream assistants often refuse, water down or bury their answers in disclaim
 - **No refusal loops.** The agent doesn't stall halfway through a long task because a file name or a command looked suspicious.
 - **Creative freedom.** Fiction, game writing and research on mature or controversial topics, without the model second-guessing you.
 
-**DeepSeek V4.1 Flash Uncensored** (`deepseek-v4-1-flash-uncensored`) is the recommended default:
+Venice now lists these models as **"Unrestricted"**; they used to be called "Uncensored", and most model IDs still say so. Search the model picker for `unrestricted` to see them all.
+
+**DeepSeek V4.1 Flash Unrestricted** (`deepseek-v4-1-flash-uncensored`) is the recommended default:
 
 | | |
 |---|---|
@@ -27,13 +29,21 @@ Mainstream assistants often refuse, water down or bury their answers in disclaim
 | Native tool calling | ✅ (the most reliable agent mode) |
 | Reasoning | ✅ (shown as collapsible "thinking" in the chat) |
 | Vision | ✅ |
-| Price on Venice | $0.33 input / $1.32 output per 1M tokens (December 2026) |
+| Price on Venice | $0.165 input / $0.66 output per 1M tokens (January 2027) |
 
-Other uncensored models in the picker include DeepSeek V4.1 Flash 1017 Uncensored, GLM 5.3 Flash Uncensored, Qwen 3.6 Plus Uncensored and Venice Uncensored 1.2. Any other Venice text model works too.
+Other uncensored models in the picker include DeepSeek V4.1 Flash 1214 Unrestricted, GLM 5.3 Flash Unrestricted, Qwen 3.6 Plus Unrestricted and Venice Unrestricted 1.2. Any other Venice text model works too.
 
 An uncensored model makes the model more willing. It does **not** make the app less careful: every command, file edit and browser action still goes through the [permission mode](#permission-modes) you choose. You are responsible for how you use it.
 
 ## Screenshots
+
+![Project folder: sessions grouped by project on the left, the agent's work in the middle, the project notes on the right](docs/images/project.png)
+
+**Project folders.** Sessions are grouped by project on the left. The agent studied the project, checked it in the browser and wrote `VENICE.md`, which is open in the files column on the right. Later sessions read those notes first. Both side columns can be resized or hidden.
+
+![Typing @ in the message shows matching project files](docs/images/mention.png)
+
+**Mention files.** Type `@` and part of a name to point the agent at a file in the project.
 
 | | |
 |---|---|
@@ -48,7 +58,7 @@ An uncensored model makes the model more willing. It does **not** make the app l
 
 ![An image and a text file attached to a message](docs/images/attachments.png)
 
-**Attachments.** Click the paperclip, paste with Ctrl+V (a screenshot, or files copied in Explorer) or drag files onto the window. Vision models see the images; small text files are included in the message; other files are passed as paths that the agent opens with its tools.
+**Attachments.** Here the agent sees the bug in a screenshot, reads the user's feedback, fixes both problems and checks the result in the browser. Click the paperclip, paste with Ctrl+V (a screenshot, or files copied in Explorer) or drag files onto the window. Vision models see the images; small text files are included in the message; other files are passed as paths that the agent opens with its tools.
 
 ## Features
 
