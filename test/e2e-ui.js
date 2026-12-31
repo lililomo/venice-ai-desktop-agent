@@ -3,6 +3,7 @@
 /*
  * Launches the real desktop app against the mock API and walks through the main flow,
  * saving screenshots.  node test/e2e-ui.js [output-folder]
+ * The phases run side by side, each with its own app; E2E_PHASE=7 runs only that one.
  */
 const { _electron: electron } = require('playwright-core');
 const fs = require('fs');
@@ -13,7 +14,34 @@ const { createMockServer } = require('./mock-venice');
 const outDir = process.argv[2] || path.join(os.tmpdir(), 'venice-agent-e2e');
 fs.mkdirSync(outDir, { recursive: true });
 
-async function launch(settings) {
+const PHASES = [1, 2, 3, 4, 5, 6, 7];
+const phase = (n) => process.env.E2E_PHASE === String(n);
+
+async function runPhases() {
+  const { spawn } = require('child_process');
+  const queue = [...PHASES];
+  let failed = 0;
+  const worker = async () => {
+    for (let n = queue.shift(); n; n = queue.shift()) {
+      const code = await new Promise((resolve) => {
+        let out = '';
+        const c = spawn(process.execPath, [__filename, outDir], { env: { ...process.env, E2E_PHASE: String(n) } });
+        c.stdout.on('data', (d) => (out += d));
+        c.stderr.on('data', (d) => (out += d));
+        c.on('close', (x) => {
+          console.log(`— bagian ${n}\n${out.trim()}`);
+          resolve(x);
+        });
+      });
+      if (code) failed++;
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  console.log(failed ? `\nGAGAL: ${failed} bagian` : `\nSemua langkah UI berhasil. Screenshot: ${outDir}`);
+  process.exit(failed ? 1 : 0);
+}
+
+async function launch(settings, env = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'venice-agent-data-'));
   fs.writeFileSync(path.join(dataDir, 'settings.json'), JSON.stringify(settings));
   // VENICE_AGENT_EXE=dist\win-unpacked\Venice Agent.exe tests the packaged build instead.
@@ -21,7 +49,7 @@ async function launch(settings) {
   const app = await electron.launch({
     executablePath: packaged || require('electron'),
     args: packaged ? [] : [path.join(__dirname, '..')],
-    env: { ...process.env, VENICE_AGENT_DATA_DIR: dataDir, VENICE_API_KEY: '' },
+    env: { ...process.env, VENICE_AGENT_DATA_DIR: dataDir, VENICE_API_KEY: '', VENICE_AGENT_UPDATE_URL: 'http://127.0.0.1:9/', ...env },
   });
   const win = await app.firstWindow();
   await win.setViewportSize({ width: 1280, height: 800 }).catch(() => {});
@@ -32,6 +60,7 @@ async function launch(settings) {
 }
 
 (async () => {
+  if (!process.env.E2E_PHASE) return runPhases();
   const { server, requests } = createMockServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const baseUrl = `http://127.0.0.1:${server.address().port}/api/v1`;
@@ -41,7 +70,7 @@ async function launch(settings) {
   const step = (s) => console.log(`• ${s}`);
 
   // 1) First start without an API key.
-  {
+  if (phase(1)) {
     const { app, win, errors } = await launch({ baseUrl });
     await win.waitForSelector('.welcome');
     await win.waitForSelector('#banner:not([hidden])');
@@ -64,7 +93,7 @@ async function launch(settings) {
   }
 
   // 2) Normal use with a key and a working folder.
-  {
+  if (phase(2)) {
     const { app, win, errors } = await launch({ baseUrl, apiKeyPlain: 'test-key', defaultModel: 'mock-tools', lastWorkdir: workdir, browserHeadless: true });
     await win.waitForSelector('.welcome');
     await win.waitForFunction(() => document.querySelector('#model-btn').textContent.includes('Mock Tools'));
@@ -164,7 +193,7 @@ async function launch(settings) {
   }
 
   // 3) Admin key: full balance from GET /billing/balance.
-  {
+  if (phase(3)) {
     const { app, win, errors } = await launch({ baseUrl, apiKeyPlain: 'admin-key', defaultModel: 'mock-tools', lastWorkdir: workdir });
     await win.waitForFunction(() => document.querySelector('#balance-amount').textContent === '$5.20', null, { timeout: 10000 });
     step(`saldo admin key: ${await win.textContent('#balance-amount')} (${await win.textContent('#balance-detail')})`);
@@ -174,7 +203,7 @@ async function launch(settings) {
   }
 
   // 4) No balance left: the model call answers 402.
-  {
+  if (phase(4)) {
     const { app, win, errors } = await launch({ baseUrl, apiKeyPlain: 'broke-key', defaultModel: 'mock-tools', lastWorkdir: workdir });
     await win.waitForSelector('.welcome');
     await win.waitForFunction(() => document.querySelector('#model-btn').textContent.includes('Mock Tools'));
@@ -189,7 +218,7 @@ async function launch(settings) {
   }
 
   // 5) English interface, then switching back to Indonesian from Settings.
-  {
+  if (phase(5)) {
     const { app, win, errors } = await launch({ baseUrl, apiKeyPlain: 'test-key', defaultModel: 'mock-tools', lastWorkdir: workdir, browserHeadless: true, language: 'en' });
     await win.waitForSelector('.welcome');
     const h1 = await win.textContent('.welcome h1');
@@ -248,7 +277,7 @@ async function launch(settings) {
   }
 
   // 6) Attachments: file picker, a pasted screenshot, a file copied in Explorer, drag and drop.
-  {
+  if (phase(6)) {
     const { app, win, errors } = await launch({ baseUrl, apiKeyPlain: 'test-key', defaultModel: 'mock-vision', lastWorkdir: workdir, browserHeadless: true });
     await win.waitForSelector('.welcome');
     await win.waitForFunction(() => document.querySelector('#model-btn').textContent.includes('Mock Vision'));
@@ -326,8 +355,126 @@ async function launch(settings) {
     await app.close();
   }
 
+  // 7) Columns, projects, the files panel, @file and the update notice.
+  if (phase(7)) {
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), 'venice-agent-lain-'));
+    fs.mkdirSync(path.join(workdir, 'src', 'dalam'), { recursive: true });
+    fs.writeFileSync(path.join(workdir, 'src', 'app utama.js'), 'console.log(1);\n');
+    fs.writeFileSync(path.join(workdir, 'src', 'dalam', 'gaya.css'), 'body{}\n');
+    // A signed release, served like the real update server.
+    const { signedManifest, rawPublic } = require('../scripts/publish-update');
+    const { privateKey } = require('crypto').generateKeyPairSync('ed25519');
+    const fake = path.join(other, 'VeniceAgent-Setup-9.9.9.exe');
+    fs.writeFileSync(fake, 'bukan installer');
+    let served = {};
+    const upd = require('http').createServer((req, res) => {
+      const body = served[req.url.split('?')[0]];
+      res.writeHead(body ? 200 : 404);
+      res.end(body);
+    });
+    await new Promise((r) => upd.listen(0, '127.0.0.1', r));
+    const updUrl = `http://127.0.0.1:${upd.address().port}/`;
+    const rel = signedManifest({ version: '9.9.9', notes: { id: '- Catatan rilis uji', en: '- Test release note' }, files: { setup: fake, portable: fake }, baseUrl: updUrl, privateKey });
+    served = { '/version.json': rel.bytes, '/version.json.sig': rel.signature };
+
+    const { app, win, errors, dataDir } = await launch(
+      { baseUrl, apiKeyPlain: 'test-key', defaultModel: 'mock-tools', lastWorkdir: workdir, permissionMode: 'auto', projects: [{ path: other, at: 5 }, { path: workdir, at: 9 }] },
+      { VENICE_AGENT_UPDATE_URL: updUrl, VENICE_AGENT_UPDATE_KEY: rawPublic(privateKey) },
+    );
+    await win.waitForSelector('.f-row');
+    const saved = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'settings.json'), 'utf8'));
+    const width = (sel) => win.evaluate((q) => { const e = document.querySelector(q); return e.offsetParent === null && getComputedStyle(e).display === 'none' ? 0 : Math.round(e.getBoundingClientRect().width); }, sel);
+    const until = async (fn, what) => {
+      for (let i = 0; i < 50; i++) {
+        if (await fn()) return;
+        await win.waitForTimeout(100);
+      }
+      throw new Error(`tidak tercapai: ${what}`);
+    };
+    const drag = async (sel, dx) => {
+      const b = await win.locator(sel).boundingBox();
+      await win.mouse.move(b.x, 400);
+      await win.mouse.down();
+      await win.mouse.move(b.x + dx / 2, 400, { steps: 4 });
+      await win.mouse.move(b.x + dx, 400, { steps: 4 });
+      await win.mouse.up();
+    };
+
+    // Columns: drag, reset, hide by dragging, keyboard.
+    const [l0, r0] = [await width('#sidebar'), await width('#files')];
+    await drag('#split-left', 80);
+    await drag('#split-right', -110);
+    const [l1, r1] = [await width('#sidebar'), await width('#files')];
+    if (Math.abs(l1 - l0 - 80) > 3 || Math.abs(r1 - r0 - 110) > 3) throw new Error(`lebar kolom salah: ${l0}→${l1}, ${r0}→${r1}`);
+    await until(() => saved().sidebarWidth === l1 && saved().filesWidth === r1, 'lebar tersimpan');
+    step(`kolom digeser: kiri ${l0}→${l1}px, kanan ${r0}→${r1}px, tersimpan`);
+    await win.dblclick('#split-left');
+    if ((await width('#sidebar')) !== l0) throw new Error('klik dua kali tidak mengembalikan lebar');
+    await drag('#split-left', -230);
+    if (await width('#sidebar')) throw new Error('kolom kiri tidak tersembunyi saat digeser ke tepi');
+    await shot(win, '16-kolom-kiri-sembunyi.png');
+    await win.click('#toggle-sidebar');
+    if (!(await width('#sidebar'))) throw new Error('kolom kiri tidak muncul lagi');
+    await win.keyboard.press('Control+B');
+    if (await width('#sidebar')) throw new Error('Ctrl+B tidak menyembunyikan kolom kiri');
+    await win.keyboard.press('Control+B');
+    await win.keyboard.press('Control+Shift+B');
+    if (await width('#files')) throw new Error('Ctrl+Shift+B tidak menyembunyikan kolom kanan');
+    await win.keyboard.press('Control+Shift+B');
+    step('kolom kiri dan kanan bisa disembunyikan (geser ke tepi, tombol, pintasan)');
+
+    // Files: open a folder, preview, back.
+    await win.click('.f-row[data-rel="src"]');
+    await win.waitForSelector('.f-row[data-rel="src/app utama.js"]');
+    await win.click('.f-row[data-rel="src/app utama.js"]');
+    await win.waitForFunction(() => /console\.log\(1\)/.test(document.querySelector('.f-text')?.textContent || ''));
+    await win.click('[data-fact="back"]');
+    step('kolom kanan: folder dibuka dan isi file ditampilkan');
+
+    // @file in the message.
+    await win.fill('#input', '');
+    await win.type('#input', 'cek @gay');
+    await win.waitForSelector('#mention:not([hidden]) .mn-row');
+    await win.press('#input', 'Enter');
+    if ((await win.inputValue('#input')) !== 'cek @src/dalam/gaya.css ') throw new Error(`sebutan file salah: ${await win.inputValue('#input')}`);
+    await win.hover('.f-row[data-rel="src/app utama.js"]');
+    await win.click('.f-row[data-rel="src/app utama.js"] .f-at');
+    if ((await win.inputValue('#input')) !== 'cek @src/dalam/gaya.css @"src/app utama.js" ') throw new Error(`sebutan file salah: ${await win.inputValue('#input')}`);
+    await shot(win, '17-proyek.png');
+    step(`@file: ${await win.inputValue('#input')}`);
+
+    // The agent writes a file: it appears in the panel on its own, and the prompt describes the project.
+    await win.fill('#input', 'tulis file');
+    await win.press('#input', 'Enter');
+    await win.waitForSelector('.f-row[data-rel="catatan.txt"]', { timeout: 10000 });
+    const sys = requests[requests.length - 1].messages[0].content;
+    if (!sys.includes(workdir) || !/Top level right now: src\//.test(sys) || !sys.includes('VENICE.md')) throw new Error('prompt tidak menjelaskan folder proyek');
+    step('file yang ditulis agen langsung muncul di kolom kanan');
+
+    // Projects: switching starts a session there; the list is grouped by folder.
+    await win.waitForFunction(() => !document.querySelector('#send-btn').classList.contains('stop'));
+    const names = await win.$$eval('.p-group .p-name', (n) => n.map((x) => x.textContent.trim()));
+    if (names.join() !== [path.basename(workdir), path.basename(other)].join()) throw new Error(`daftar proyek salah: ${names}`);
+    if ((await win.$$('.p-group:first-child .s-item')).length !== 1) throw new Error('sesi tidak masuk ke proyeknya');
+    await win.click('.p-group:nth-child(2) .p-name');
+    await win.waitForFunction((n) => document.querySelector('#files-title').textContent === n && document.querySelector('.f-row[data-rel="VeniceAgent-Setup-9.9.9.exe"]'), path.basename(other));
+    await until(() => saved().lastWorkdir === other, 'proyek terakhir tersimpan');
+    step(`pindah proyek: ${names.join(' | ')}`);
+
+    // Update notice.
+    await win.waitForSelector('#update-pill:not([hidden])', { timeout: 15000 });
+    await win.click('#update-pill');
+    const up = await win.textContent('#update-body');
+    if (!/→ 9\.9\.9/.test(up) || !/Catatan rilis uji/.test(up)) throw new Error(`info update salah: ${up}`);
+    await shot(win, '18-update.png');
+    step(`pemberitahuan update: ${await win.textContent('#update-pill')}`);
+    await win.keyboard.press('Escape');
+    if (errors.length) throw new Error(`Error di jendela: ${errors.join(' | ')}`);
+    await app.close();
+    upd.close();
+  }
+
   server.close();
-  console.log(`\nSemua langkah UI berhasil. Screenshot: ${outDir}`);
 })().catch((e) => {
   console.error(`GAGAL: ${e.stack || e}`);
   process.exit(1);

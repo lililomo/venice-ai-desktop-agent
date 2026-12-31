@@ -5,6 +5,7 @@ const fsp = fs.promises;
 const path = require('path');
 const fg = require('fast-glob');
 const { resolvePath, relDisplay, formatBytes, truncateEnd } = require('../util');
+const { inspectImage } = require('../images');
 const { t } = require('../../shared/i18n');
 
 const DEFAULT_IGNORE = ['**/node_modules/**', '**/.git/**', '**/dist/**', '**/build/**', '**/.next/**', '**/__pycache__/**', '**/.venv/**', '**/venv/**'];
@@ -57,12 +58,21 @@ const readFile = {
     const ext = path.extname(full).toLowerCase();
     if (IMAGE_TYPES[ext]) {
       if (st.size > 5 * 1024 * 1024) return { output: t('Gambar {path} terlalu besar ({size}).', { path: shown, size: formatBytes(st.size) }) };
-      const base64 = (await fsp.readFile(full)).toString('base64');
+      const img = await fsp.readFile(full);
+      const check = inspectImage(img);
+      if (!check.ok) {
+        const advice =
+          check.reason === 'text-encoded'
+            ? ` ${t('File ini rusak karena data biner disimpan lewat ">" di PowerShell. Buat ulang dengan cmd /c "perintah > file".')}`
+            : '';
+        return { ok: false, output: t('{path} bukan gambar yang utuh, jadi tidak bisa dilihat.', { path: shown }) + advice };
+      }
+      const base64 = img.toString('base64');
       return {
         output:
           t('Gambar {path} ({size}).', { path: shown, size: formatBytes(st.size) }) +
           (ctx.model?.vision ? '' : ` ${t('Model ini tidak mendukung gambar, jadi isinya tidak bisa dilihat.')}`),
-        image: { base64, mime: IMAGE_TYPES[ext] },
+        image: { base64, mime: check.mime },
       };
     }
     if (st.size > 25 * 1024 * 1024) throw new Error(t('{path} terlalu besar ({size}). Gunakan search_files atau run_command untuk melihat sebagian.', { path: shown, size: formatBytes(st.size) }));

@@ -120,6 +120,21 @@ function createMockServer() {
         const last = msgs[msgs.length - 1] || {};
         const userText = lastRealUser(msgs);
 
+        // Like Venice: one image that cannot be decoded refuses the whole request.
+        const images = msgs.flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((p) => p.type === 'image_url');
+        const damaged = images.some((p) => /^\/\//.test(p.image_url.url.split('base64,')[1] || ''));
+        if (damaged || (images.length && json.model === 'mock-no-images')) {
+          const message = 'Supplied image did not pass validation checks. The image data could not be decoded.';
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: message, details: { _errors: [], messages: { 1: { _errors: [], content: { 1: { image_url: { url: { _errors: [message] } } } } } } } }));
+          return;
+        }
+        if (json.model === 'mock-short' && JSON.stringify(msgs.slice(1)).length > 60000) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: "This model's maximum context length is 16000 tokens. Please reduce the length of the messages." }));
+          return;
+        }
+
         if (json.model === 'mock-legacy' && json.tools) {
           res.writeHead(400, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'This model does not support tools / function calling' }));

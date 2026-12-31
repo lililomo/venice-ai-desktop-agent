@@ -1,8 +1,9 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Menu, session: electronSession } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Menu, net, session: electronSession } = require('electron');
 const fs = require('fs');
 const path = require('path');
+const { spawn } = require('child_process');
 const { Store } = require('./store');
 const { VeniceClient } = require('../core/venice');
 const { BalanceTracker } = require('../core/balance');
@@ -11,6 +12,8 @@ const { runAgent } = require('../core/agent');
 const { ProcessManager } = require('../core/tools/shell');
 const { BrowserManager } = require('../core/tools/browser');
 const { storeAttachments, removeSessionAttachments } = require('../core/attachments');
+const project = require('../core/project');
+const { Updater, finishPortableUpdate, cleanDownloads } = require('./updater');
 const i18n = require('../shared/i18n');
 const { t } = i18n;
 
@@ -19,6 +22,12 @@ if (process.env.VENICE_AGENT_DATA_DIR) app.setPath('userData', process.env.VENIC
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 }
+
+// Set by the previous version when this portable copy was started by an update. Read once, so
+// the commands the agent runs do not inherit it.
+const portableFile = process.env.PORTABLE_EXECUTABLE_FILE || '';
+const replacesFile = process.env.VENICE_AGENT_REPLACES || '';
+delete process.env.VENICE_AGENT_REPLACES;
 
 let win = null;
 let store = null;
@@ -128,6 +137,63 @@ async function getModels(force = false) {
   const list = await clientFor(settings).listModels(AbortSignal.timeout(20000));
   modelCache = { at: Date.now(), sig, list };
   return list;
+}
+
+/* ---------------- updates ---------------- */
+
+const UPDATE_FIRST_CHECK = 8 * 1000;
+const UPDATE_INTERVAL = 4 * 60 * 60 * 1000;
+let updater = null;
+let afterQuit = null; // { file, args, env }: started when this instance has closed
+
+function setupUpdater() {
+  updater = new Updater({
+    version: app.getVersion(),
+    fetchImpl: (url, init) => net.fetch(url, init),
+    tempDir: app.getPath('temp'),
+    portableFile,
+    supported: app.isPackaged,
+    // Another address is allowed for testing: files are only accepted with the signature of the real key.
+    ...(process.env.VENICE_AGENT_UPDATE_URL ? { baseUrl: process.env.VENICE_AGENT_UPDATE_URL } : {}),
+    ...(!app.isPackaged && process.env.VENICE_AGENT_UPDATE_KEY ? { publicKey: process.env.VENICE_AGENT_UPDATE_KEY } : {}),
+    onState: (snap) => send(null, { type: 'update', update: snap }),
+  });
+  const auto = () => {
+    if (store.getSettings().autoUpdate !== false) updater.check().catch(() => {});
+  };
+  setTimeout(auto, UPDATE_FIRST_CHECK);
+  setInterval(auto, UPDATE_INTERVAL);
+  finishPortableUpdate(portableFile, replacesFile).catch(() => {});
+  // The installer that started this version may still be closing.
+  if (app.isPackaged && !portableFile) setTimeout(() => cleanDownloads(app.getPath('temp'), app.getVersion()), 5000);
+}
+
+async function installUpdate() {
+  try {
+    afterQuit = await updater.installCommand();
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+  app.quit();
+  return { ok: true };
+}
+
+app.on('quit', () => {
+  if (!afterQuit) return;
+  app.releaseSingleInstanceLock();
+  const child = spawn(afterQuit.file, afterQuit.args, { detached: true, stdio: 'ignore', env: afterQuit.env });
+  child.on('error', () => {});
+  child.unref();
+});
+
+/** A project folder the window may browse: only folders of a session or of the project list. */
+function projectRoot(dir) {
+  const key = (p) => path.resolve(String(p || '')).toLowerCase();
+  const wanted = key(dir);
+  const settings = store.getSettings();
+  const known = [settings.lastWorkdir, ...(settings.projects || []).map((p) => p.path), ...store.listSessions().map((s) => s.workdir)];
+  if (!dir || !known.some((p) => p && key(p) === wanted)) throw new Error(t('Folder kerja tidak valid.'));
+  return path.resolve(dir);
 }
 
 function sessionForWindow(s) {
@@ -267,12 +333,12 @@ function registerIpc() {
 
   ipcMain.handle('dialog:pickFolder', async (_e, defaultPath) => {
     const r = await dialog.showOpenDialog(win, {
-      title: t('Pilih folder kerja'),
+      title: t('Buka folder proyek'),
       defaultPath: defaultPath && fs.existsSync(defaultPath) ? defaultPath : undefined,
       properties: ['openDirectory', 'createDirectory'],
     });
     if (r.canceled || !r.filePaths[0]) return null;
-    store.setSettings({ lastWorkdir: r.filePaths[0] });
+    store.addProject(r.filePaths[0]);
     return r.filePaths[0];
   });
 
@@ -281,7 +347,8 @@ function registerIpc() {
   ipcMain.handle('sessions:create', (_e, opts) => {
     const workdir = opts && opts.workdir;
     if (!workdir || !fs.existsSync(workdir)) throw new Error(t('Folder kerja tidak valid.'));
-    store.setSettings({ lastWorkdir: workdir, ...(opts.model ? { defaultModel: opts.model } : {}) });
+    store.addProject(workdir);
+    if (opts.model) store.setSettings({ defaultModel: opts.model });
     return sessionForWindow(store.createSession(opts));
   });
   ipcMain.handle('sessions:update', (_e, id, changes) => {
@@ -312,6 +379,39 @@ function registerIpc() {
   });
 
   ipcMain.handle('agent:send', (_e, id, text, attachments) => startRun(id, String(text || '').trim(), Array.isArray(attachments) ? attachments : []));
+  ipcMain.handle('project:open', (_e, dir) => {
+    if (typeof dir !== 'string' || !fs.existsSync(dir)) return { ok: false, error: t('Folder kerja tidak ditemukan: {path}', { path: dir }) };
+    store.addProject(dir);
+    return { ok: true, settings: store.publicSettings() };
+  });
+  ipcMain.handle('project:remove', (_e, dir) => store.removeProject(String(dir || '')));
+  ipcMain.handle('project:list', async (_e, dir, rel) => {
+    try {
+      return { ok: true, ...(await project.listDir(projectRoot(dir), rel)) };
+    } catch (e) {
+      return { ok: false, error: e.message, entries: [], more: 0 };
+    }
+  });
+  ipcMain.handle('project:search', async (_e, dir, query) => {
+    try {
+      return await project.searchFiles(projectRoot(dir), String(query || '').slice(0, 200));
+    } catch {
+      return [];
+    }
+  });
+  ipcMain.handle('project:preview', async (_e, dir, rel) => {
+    try {
+      return { ok: true, ...(await project.readPreview(projectRoot(dir), rel)) };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  });
+
+  ipcMain.handle('update:state', () => updater.snapshot());
+  ipcMain.handle('update:check', () => updater.check());
+  ipcMain.handle('update:download', () => updater.download());
+  ipcMain.handle('update:install', () => installUpdate());
+
   ipcMain.handle('agent:stop', (_e, id) => stopRun(id));
   ipcMain.handle('permission:respond', (_e, requestId, decision, feedback) => {
     const p = pendingPermissions.get(requestId);
@@ -394,6 +494,7 @@ app.whenReady().then(() => {
   browser = new BrowserManager({ getSettings: () => store.getSettings(), profileDir: path.join(app.getPath('userData'), 'browser-profile') });
   registerIpc();
   createWindow();
+  setupUpdater();
 });
 
 let quitting = false;

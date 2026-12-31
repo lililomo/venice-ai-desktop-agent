@@ -23,6 +23,15 @@ const DEFAULT_SETTINGS = {
   customInstructions: '',
   lastWorkdir: '',
   language: '',
+  projectMemory: true,
+  projects: [], // folders opened as projects: [{ path, at }]
+  collapsedProjects: [],
+  sidebarWidth: 0, // 0 = the default width
+  sidebarHidden: false,
+  filesWidth: 0,
+  filesHidden: false,
+  autoUpdate: true,
+  lastVersion: '',
 };
 
 function writeJsonAtomic(file, data) {
@@ -133,6 +142,18 @@ class Store {
     this.raw = next;
     writeJsonAtomic(this.settingsFile, next);
     return this.publicSettings();
+  }
+
+  /** Remembers a folder in the project list (newest first, no duplicates). */
+  addProject(folder) {
+    const key = (p) => path.resolve(p).toLowerCase();
+    const list = (this.getSettings().projects || []).filter((p) => p && p.path && key(p.path) !== key(folder));
+    return this.setSettings({ projects: [{ path: path.resolve(folder), at: Date.now() }, ...list].slice(0, 50), lastWorkdir: folder });
+  }
+
+  removeProject(folder) {
+    const key = (p) => path.resolve(p).toLowerCase();
+    return this.setSettings({ projects: (this.getSettings().projects || []).filter((p) => p && p.path && key(p.path) !== key(folder)) });
   }
 
   sessionFile(id) {

@@ -1,11 +1,12 @@
 'use strict';
 
 const { getTools, getTool, toOpenAiSchema, safeSummary } = require('./tools');
-const { buildSystemPrompt, loadProjectNotes } = require('./prompt');
+const { buildSystemPrompt, loadProject } = require('./prompt');
 const { parseTextToolCalls, formatTextToolResults } = require('./textTools');
 const { decide, grantAlways, normalizeMode } = require('./permissions');
 const { newId, stripThinking, tryParseJson, truncateMiddle, sleep, isAbort, abortError } = require('./util');
 const { t } = require('../shared/i18n');
+const { dataUrlOk } = require('./images');
 const { composeUserText, attachmentsForUi, imageRefs, expandImages, IMAGE_SIZE_ESTIMATE } = require('./attachments');
 
 const MODEL_TOOL_OUTPUT_LIMIT = 30000;
@@ -53,6 +54,16 @@ function prepareMessages(messages, contextTokens, opts = {}) {
     if (m._images) copy._images = m._images;
     return copy;
   });
+
+  // A damaged image would make the API refuse every request from now on: leave it out.
+  for (const m of msgs) {
+    if (!Array.isArray(m.content)) continue;
+    const good = m.content.filter((p) => p.type !== 'image_url' || dataUrlOk(p.image_url && p.image_url.url));
+    if (good.length === m.content.length) continue;
+    m.content = good.some((p) => p.type === 'image_url')
+      ? good
+      : `${good.map((p) => p.text || '').join('\n')}\n[The image was left out: the file is damaged and cannot be decoded.]`.trim();
+  }
 
   // Only the newest image stays an image.
   let seenImage = false;
@@ -107,6 +118,26 @@ function prepareMessages(messages, contextTokens, opts = {}) {
     })
     .filter(Boolean);
 }
+
+/** Takes every image out of the history for good. Returns how many messages changed. */
+function dropImages(messages) {
+  let n = 0;
+  for (const m of messages) {
+    const note = '[Image removed: the API refused it. The file, if any, is still on disk.]';
+    if (Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url')) {
+      m.content = `${m.content.filter((p) => p.type === 'text').map((p) => p.text).join('\n')}\n${note}`.trim();
+      n++;
+    }
+    if (Array.isArray(m._images) && m._images.length) {
+      delete m._images;
+      if (typeof m.content === 'string') m.content += `\n${note}`;
+      n++;
+    }
+  }
+  return n;
+}
+
+const TOO_LONG = /context (length|window)|maximum context|too many tokens|(prompt|input|request) (is )?too (long|large)|token limit|exceeds? .{0,40}tokens?/i;
 
 const NET_RETRY_DELAYS = [1000, 2000, 4000, 8000, 15000];
 const HTTP_RETRY_DELAYS = [2000, 5000, 12000];
@@ -189,7 +220,7 @@ async function runAgent(opts) {
   }
   await save();
 
-  const projectNotes = loadProjectNotes(session.workdir);
+  const project = loadProject(session.workdir);
   const toolCtx = {
     workdir: session.workdir,
     settings,
@@ -202,10 +233,10 @@ async function runAgent(opts) {
   for (let step = 0; step < maxSteps; step++) {
     if (signal.aborted) return 'stopped';
     const textMode = useTextMode(settings, model, session);
-    const system = buildSystemPrompt({ workdir: session.workdir, settings, modelId: session.model, textMode, tools, projectNotes });
+    const system = buildSystemPrompt({ workdir: session.workdir, settings, modelId: session.model, textMode, tools, project });
     const body = {
       model: session.model,
-      messages: [{ role: 'system', content: system }, ...prepareMessages(session.messages, model?.context, { vision: model ? !!model.vision : undefined })],
+      messages: [{ role: 'system', content: system }, ...prepareMessages(session.messages, (model?.context || 32000) * (session.contextScale || 1), { vision: model ? !!model.vision : undefined })],
       venice_parameters: veniceParams(settings),
       stream_options: { include_usage: true },
     };
@@ -259,6 +290,25 @@ async function runAgent(opts) {
         notice('info', t('Model ini menolak tool calling bawaan. Beralih ke mode alat berbasis teks.'));
         step--;
         continue;
+      }
+      // Errors caused by something in the history would come back on every message, so the
+      // history is repaired and the call repeated instead of leaving the chat stuck.
+      if ([400, 413, 415, 422].includes(e.status)) {
+        if (/image/i.test(e.message) && dropImages(session.messages)) {
+          remove(aItem);
+          notice('info', t('Venice menolak gambar di riwayat chat ini. Gambarnya dilepas dan permintaan diulang.'));
+          await save();
+          step--;
+          continue;
+        }
+        if (TOO_LONG.test(e.message) && (session.contextScale || 1) > 0.15) {
+          session.contextScale = (session.contextScale || 1) * 0.6;
+          remove(aItem);
+          notice('info', t('Riwayat chat terlalu panjang untuk model ini. Bagian lama dipangkas dan permintaan diulang.'));
+          await save();
+          step--;
+          continue;
+        }
       }
       if (!aItem.content && !aItem.reasoning) remove(aItem);
       notice(
@@ -437,4 +487,4 @@ async function runAgent(opts) {
   return 'max-steps';
 }
 
-module.exports = { runAgent, prepareMessages, makeTitle, useTextMode };
+module.exports = { runAgent, prepareMessages, dropImages, makeTitle, useTextMode };

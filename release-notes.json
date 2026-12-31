@@ -1,0 +1,6 @@
+{
+  "0.2.0": {
+    "id": "- Folder proyek: sesi dikelompokkan per proyek, file proyek terlihat di kolom kanan, dan ketik @ untuk menyebut file\n- Agen menyimpan catatan proyek di VENICE.md, jadi sesi berikutnya bisa langsung melanjutkan\n- Kolom kiri dan kanan bisa digeser lebarnya dan disembunyikan (Ctrl+B dan Ctrl+Shift+B)\n- Update langsung dari dalam aplikasi\n- Perbaikan: gambar yang rusak tidak lagi membuat chat macet dengan error 400",
+    "en": "- Project folders: sessions are grouped by project, the project's files show in the right column, and typing @ mentions a file\n- The agent keeps project notes in VENICE.md, so the next session can pick up right away\n- The left and right columns can be resized and hidden (Ctrl+B and Ctrl+Shift+B)\n- Updates from inside the app\n- Fixed: a damaged image no longer leaves a chat stuck with error 400"
+  }
+}

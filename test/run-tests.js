@@ -1,6 +1,9 @@
 'use strict';
 
-/* Plain Node test runner: node test/run-tests.js  (set SKIP_BROWSER=1 to skip the Edge test) */
+/*
+ * Plain Node test runner: node test/run-tests.js  (set SKIP_BROWSER=1 to skip the Edge test)
+ * The tests are spread over a few processes that run side by side; TEST_PART=1/1 runs them in one.
+ */
 const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
@@ -14,11 +17,20 @@ const { ProcessManager } = require('../src/core/tools/shell');
 const { htmlToText } = require('../src/core/tools/web');
 const { VeniceClient, networkError } = require('../src/core/venice');
 const { BalanceTracker, isAdminKeyError, parseBalanceResponse } = require('../src/core/balance');
-const { runAgent, prepareMessages } = require('../src/core/agent');
+const { runAgent, prepareMessages, dropImages } = require('../src/core/agent');
+const { inspectImage } = require('../src/core/images');
+const project = require('../src/core/project');
+const { buildSystemPrompt, loadProject } = require('../src/core/prompt');
+const { Updater, compareVersions, verifyManifest, finishPortableUpdate, cleanDownloads } = require('../src/main/updater');
+const { signedManifest, rawPublic } = require('../scripts/publish-update');
 const { BrowserManager } = require('../src/core/tools/browser');
 const { createMockServer } = require('./mock-venice');
 const i18n = require('../src/shared/i18n');
 const { storeAttachments, composeUserText, decodeText } = require('../src/core/attachments');
+
+// The smallest valid PNG, and the same bytes after PowerShell's ">" turned them into UTF-16 text.
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const BROKEN_PNG = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(PNG.toString('utf8'), 'utf16le')]);
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
@@ -155,7 +167,7 @@ test('htmlToText extracts readable text', () => {
 });
 
 test('prepareMessages strips private fields and old images', () => {
-  const img = { type: 'image_url', image_url: { url: 'data:image/png;base64,AAA' } };
+  const img = { type: 'image_url', image_url: { url: `data:image/png;base64,${PNG.toString('base64')}` } };
   const out = prepareMessages(
     [
       { role: 'user', content: 'hai' },
@@ -178,7 +190,7 @@ test('attachments: text inlined, binary and folders referenced, pasted data save
   fs.writeFileSync(path.join(src, 'notes.txt'), 'baris satu\nbaris dua');
   fs.writeFileSync(path.join(src, 'data.bin'), Buffer.from([1, 0, 2, 0, 3]));
   fs.writeFileSync(path.join(src, 'report.pdf'), '%PDF-1.4 not really');
-  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const png = PNG;
   const recs = storeAttachments(
     [
       { name: 'notes.txt', path: path.join(src, 'notes.txt') },
@@ -208,7 +220,7 @@ test('prepareMessages sends attached images only to vision models, newest three 
   const dir = path.join(tmp, 'att-img');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'a.png');
-  fs.writeFileSync(file, Buffer.from('89504e47', 'hex'));
+  fs.writeFileSync(file, PNG);
   const msgs = [];
   for (let i = 0; i < 4; i++) {
     msgs.push({ role: 'user', content: `pesan ${i}`, _images: [{ file, mime: 'image/png', name: 'a.png' }] });
@@ -219,7 +231,7 @@ test('prepareMessages sends attached images only to vision models, newest three 
   assert.ok(seen[0].content.includes('no longer shown'));
   for (const i of [2, 4, 6]) {
     assert.ok(Array.isArray(seen[i].content));
-    assert.strictEqual(seen[i].content[1].image_url.url, 'data:image/png;base64,iVBORw==');
+    assert.strictEqual(seen[i].content[1].image_url.url, `data:image/png;base64,${PNG.toString('base64')}`);
   }
   assert.ok(seen.every((m) => !('_images' in m)));
   assert.ok(msgs[6]._images && typeof msgs[6].content === 'string', 'the history itself is not changed');
@@ -232,7 +244,7 @@ test('agent sends attachments with the user message', async () => {
   const dir = path.join(tmp, 'att-agent');
   const recs = storeAttachments(
     [
-      { name: 'shot.png', mime: 'image/png', data: new Uint8Array(Buffer.from('89504e47', 'hex')), thumb: 'data:image/jpeg;base64,AAAA' },
+      { name: 'shot.png', mime: 'image/png', data: new Uint8Array(PNG), thumb: 'data:image/jpeg;base64,AAAA' },
       { name: 'a.txt', data: new Uint8Array(Buffer.from('isi file')) },
     ],
     dir,
@@ -349,17 +361,17 @@ test('background processes can be read and stopped', async () => {
 let mock;
 let baseUrl;
 
-async function agentRun({ model, text, mode = 'auto', toolMode = 'auto', answer }) {
+async function agentRun({ model, text, mode = 'auto', toolMode = 'auto', answer, history = [], info }) {
   const client = new VeniceClient({ apiKey: 'test-key', baseUrl });
   const models = await client.listModels();
-  const session = { id: 't', workdir: tmp, model, permissionMode: mode, alwaysAllow: [], messages: [], items: [] };
+  const session = { id: 't', workdir: tmp, model, permissionMode: mode, alwaysAllow: [], messages: history, items: [] };
   const events = [];
   const reason = await runAgent({
     session,
     userText: text,
     settings: { ...settings, toolMode },
     client,
-    models,
+    models: info ? [info] : models,
     emit: (e) => events.push(e),
     askPermission: async () => answer || { decision: 'allow' },
     signal: new AbortController().signal,
@@ -367,6 +379,144 @@ async function agentRun({ model, text, mode = 'auto', toolMode = 'auto', answer 
   });
   return { reason, session, events, models };
 }
+
+test('damaged images are recognised', async () => {
+  assert.deepStrictEqual(inspectImage(PNG), { ok: true, mime: 'image/png' });
+  assert.strictEqual(inspectImage(PNG.subarray(0, PNG.length - 20)).ok, false);
+  const flipped = Buffer.from(PNG);
+  flipped[45] ^= 1;
+  assert.strictEqual(inspectImage(flipped).ok, false);
+  assert.strictEqual(inspectImage(BROKEN_PNG).reason, 'text-encoded');
+  fs.writeFileSync(path.join(tmp, 'broken.png'), BROKEN_PNG);
+  const r = await getTool('read_file').execute({ path: 'broken.png' }, ctx({ model: { vision: true } }));
+  assert.strictEqual(r.ok, false);
+  assert.ok(!r.image && /cmd \/c/.test(r.output), r.output);
+});
+
+test('a damaged image in the history no longer blocks the chat', async () => {
+  const bad = { role: 'user', _kind: 'tool-image', content: [{ type: 'text', text: 'Image(s):' }, { type: 'image_url', image_url: { url: `data:image/png;base64,${BROKEN_PNG.toString('base64')}` } }] };
+  const { reason, session } = await agentRun({ model: 'mock-plain', text: 'lanjut', history: [{ role: 'user', content: 'hai' }, bad], info: { id: 'mock-plain', tools: true, vision: true, context: 65536 } });
+  assert.strictEqual(reason, 'done');
+  assert.ok(!session.items.some((i) => i.type === 'notice'), 'repaired before sending, so no error at all');
+});
+
+test('an image the API refuses is taken out and the call repeated', async () => {
+  const good = { role: 'user', _kind: 'tool-image', content: [{ type: 'text', text: 'Image(s):' }, { type: 'image_url', image_url: { url: `data:image/png;base64,${PNG.toString('base64')}` } }] };
+  const { reason, session } = await agentRun({ model: 'mock-no-images', text: 'lanjut', history: [{ role: 'user', content: 'hai' }, good], info: { id: 'mock-no-images', tools: true, vision: true, context: 65536 } });
+  assert.strictEqual(reason, 'done');
+  const notices = session.items.filter((i) => i.type === 'notice');
+  assert.deepStrictEqual(notices.map((n) => n.level), ['info']);
+  assert.strictEqual(dropImages(session.messages), 0, 'gone for good, so the next message works too');
+});
+
+test('a history that is too long is trimmed and the call repeated', async () => {
+  const history = [];
+  for (let i = 0; i < 40; i++) history.push({ role: 'user', content: `${i} ${'x'.repeat(4000)}` }, { role: 'assistant', content: 'ok' });
+  const { reason, session } = await agentRun({ model: 'mock-short', text: 'lanjut', history, info: { id: 'mock-short', tools: true, context: 100000 } });
+  assert.strictEqual(reason, 'done');
+  assert.ok(session.contextScale < 1);
+});
+
+test('project folder: tree, search, preview, notes and prompt', async () => {
+  const root = path.join(tmp, 'proj');
+  for (const d of ['src/lib', 'node_modules/x', '.git']) fs.mkdirSync(path.join(root, d), { recursive: true });
+  fs.writeFileSync(path.join(root, '.git', 'HEAD'), 'ref: refs/heads/fitur/baru\n');
+  fs.writeFileSync(path.join(root, 'src', 'main app.js'), 'x');
+  fs.writeFileSync(path.join(root, 'src', 'lib', 'main.css'), 'x');
+  fs.writeFileSync(path.join(root, 'node_modules', 'x', 'main.js'), 'x');
+  fs.writeFileSync(path.join(root, 'VENICE.md'), 'catatan venice');
+  fs.writeFileSync(path.join(root, 'CLAUDE.md'), 'aturan claude');
+  const top = await project.listDir(root);
+  assert.deepStrictEqual(top.entries.map((e) => e.name), ['src', 'CLAUDE.md', 'VENICE.md']);
+  await assert.rejects(project.listDir(root, '..'), /outside/);
+  await assert.rejects(project.readPreview(root, '../../x'), /outside/);
+  assert.deepStrictEqual((await project.searchFiles(root, 'main')).sort(), ['src/lib/main.css', 'src/main app.js']);
+  assert.strictEqual((await project.readPreview(root, 'VENICE.md')).text, 'catatan venice');
+  const prompt = (s) => buildSystemPrompt({ workdir: root, settings: { shell: 'powershell', ...s }, modelId: 'm', textMode: false, tools: [], project: loadProject(root) });
+  const on = prompt({});
+  for (const part of ['catatan venice', 'aturan claude', 'Git branch: fitur/baru', 'src/, CLAUDE.md', '# Project notes']) assert.ok(on.includes(part), part);
+  assert.ok(!prompt({ projectMemory: false }).includes('# Project notes'));
+});
+
+test('updates: only newer, signed and intact files are accepted', async () => {
+  assert.strictEqual(compareVersions('0.10.0', '0.9.9'), 1);
+  assert.strictEqual(compareVersions('v0.2.0', '0.2.0'), 0);
+  const { privateKey } = require('crypto').generateKeyPairSync('ed25519');
+  const dir = path.join(tmp, 'upd');
+  fs.mkdirSync(dir, { recursive: true });
+  const setup = path.join(dir, 'VeniceAgent-Setup-0.3.0.exe');
+  const portable = path.join(dir, 'VeniceAgent-Portable-0.3.0.exe');
+  fs.writeFileSync(setup, 'installer 0.3.0');
+  fs.writeFileSync(portable, 'portable 0.3.0');
+  const served = {};
+  const server = require('http').createServer((req, res) => {
+    const body = served[req.url.split('?')[0]];
+    res.writeHead(body ? 200 : 404);
+    res.end(body);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}/venice-agent/`;
+  const release = signedManifest({ version: '0.3.0', notes: { id: 'baru', en: 'new' }, files: { setup, portable }, baseUrl: url, privateKey });
+  const publish = (bytes, sig) => Object.assign(served, { '/venice-agent/version.json': bytes, '/venice-agent/version.json.sig': sig });
+  publish(release.bytes, release.signature);
+  served['/venice-agent/0.3.0/VeniceAgent-Setup-0.3.0.exe'] = 'installer 0.3.0';
+  const states = [];
+  const make = (o = {}) => new Updater({ version: '0.2.0', fetchImpl: fetch, tempDir: dir, baseUrl: url, publicKey: rawPublic(privateKey), onState: (s) => states.push(s.status), ...o });
+  try {
+    assert.ok(verifyManifest(release.bytes, release.signature, rawPublic(privateKey)));
+    assert.strictEqual((await make({ version: '0.3.0' }).check()).status, 'current');
+    assert.strictEqual((await make({ version: '0.4.0' }).check()).status, 'current', 'never an older version');
+
+    const u = make();
+    assert.strictEqual((await u.check()).status, 'available');
+    await assert.rejects(u.installCommand({}), /belum diunduh/);
+    assert.strictEqual((await u.download()).status, 'ready');
+    const cmd = await u.installCommand({ PORTABLE_EXECUTABLE_FILE: 'x', KEEP: '1' });
+    assert.deepStrictEqual(cmd.args, ['--updated', '/S', '--force-run']);
+    assert.deepStrictEqual(cmd.env, { KEEP: '1' });
+    cleanDownloads(dir, '0.2.0');
+    assert.ok(fs.existsSync(cmd.file), 'a newer download is kept');
+    fs.appendFileSync(cmd.file, 'tampered');
+    await assert.rejects(u.installCommand({}), /berubah/);
+
+    served['/venice-agent/0.3.0/VeniceAgent-Setup-0.3.0.exe'] = 'installer 0.3.X';
+    const bad = make();
+    await bad.check();
+    const s = await bad.download();
+    assert.strictEqual(s.status, 'available');
+    assert.ok(/rusak/.test(s.error), s.error);
+    fs.writeFileSync(cmd.file, 'x');
+    cleanDownloads(dir, '0.3.0');
+    assert.ok(!fs.existsSync(path.dirname(cmd.file)), 'an installed download is deleted');
+
+    publish(Buffer.from(release.bytes.toString().replace('0.3.0"', '0.9.0"')), release.signature);
+    const forged = await make().check();
+    assert.strictEqual(forged.status, 'error');
+    assert.ok(/Tanda tangan/.test(forged.error), forged.error);
+  } finally {
+    server.close();
+  }
+});
+
+test('portable update replaces the old file and cleans up', async () => {
+  const dir = path.join(tmp, 'port');
+  fs.mkdirSync(dir, { recursive: true });
+  const home = path.join(dir, 'Venice.exe');
+  const fresh = path.join(dir, 'Venice.update-0.3.0.exe');
+  fs.writeFileSync(home, 'lama');
+  fs.writeFileSync(fresh, 'baru');
+  fs.writeFileSync(path.join(dir, 'Venice.update-0.2.5.exe'), 'sisa');
+  fs.writeFileSync(path.join(dir, 'other.exe'), 'lain');
+  assert.strictEqual(await finishPortableUpdate(fresh, path.join(dir, 'other.exe'), { tries: 1 }), false, 'never another file');
+  assert.strictEqual(await finishPortableUpdate(fresh, home, { tries: 2, delay: 1 }), true);
+  assert.strictEqual(fs.readFileSync(home, 'utf8'), 'baru');
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'other.exe'), 'utf8'), 'lain');
+  await finishPortableUpdate(home, '');
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['Venice.exe', 'other.exe']);
+  const u = new Updater({ version: '0.2.0', fetchImpl: fetch, tempDir: dir, portableFile: fresh });
+  u.state.latest = '0.4.0';
+  assert.strictEqual(u.targetFile(), path.join(dir, 'Venice.update-0.4.0.exe'));
+});
 
 test('model list is normalised and offline models hidden', async () => {
   const client = new VeniceClient({ apiKey: 'test-key', baseUrl });
@@ -634,14 +784,43 @@ test('browser tools drive Edge', async () => {
   }
 });
 
+const PARTS = 4;
+
+/** Runs every part in its own process and adds up the results. */
+async function runParts() {
+  const { spawn } = require('child_process');
+  const codes = await Promise.all(
+    Array.from({ length: PARTS }, (_, i) =>
+      new Promise((resolve) => {
+        let out = '';
+        const c = spawn(process.execPath, [__filename], { env: { ...process.env, TEST_PART: `${i + 1}/${PARTS}` } });
+        c.stdout.on('data', (d) => (out += d));
+        c.stderr.on('data', (d) => (out += d));
+        c.on('close', (code) => {
+          const m = /(\d+)\/(\d+) lulus\s*$/.exec(out);
+          console.log(out.replace(/\n*\d+\/\d+ lulus\s*$/, ''));
+          resolve({ code, ok: m ? Number(m[1]) : 0, all: m ? Number(m[2]) : 0 });
+        });
+      }),
+    ),
+  );
+  const sum = (k) => codes.reduce((n, c) => n + c[k], 0);
+  const complete = sum('all') === tests.length;
+  console.log(`\n${sum('ok')}/${tests.length} lulus${complete ? '' : ' (ada bagian yang berhenti di tengah jalan)'}`);
+  process.exit(complete && codes.every((c) => c.code === 0) ? 0 : 1);
+}
+
 (async () => {
+  if (!process.env.TEST_PART) return runParts();
+  const [part, parts] = process.env.TEST_PART.split('/').map(Number);
+  const mine = tests.filter((_, i) => i % parts === part - 1);
   const { server, requests } = createMockServer();
   mock = { requests };
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   baseUrl = `http://127.0.0.1:${server.address().port}/api/v1`;
 
   let failed = 0;
-  for (const t of tests) {
+  for (const t of mine) {
     const start = Date.now();
     try {
       const r = await t.fn();
@@ -654,6 +833,6 @@ test('browser tools drive Edge', async () => {
   processes.killAll();
   server.close();
   fs.rmSync(tmp, { recursive: true, force: true });
-  console.log(`\n${tests.length - failed}/${tests.length} lulus`);
+  console.log(`\n${mine.length - failed}/${mine.length} lulus`);
   process.exit(failed ? 1 : 0);
 })();

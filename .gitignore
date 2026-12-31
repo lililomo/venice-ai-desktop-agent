@@ -5,3 +5,4 @@ dist/
 .env.*
 .vscode/
 Thumbs.db
+publish.local.json

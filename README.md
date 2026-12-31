@@ -52,6 +52,8 @@ An uncensored model makes the model more willing. It does **not** make the app l
 
 ## Features
 
+- **Project folders:** open a folder and the agent works right there, with nothing to upload. Sessions are grouped by project, the project's files show in the right column, and typing `@` mentions a file.
+- **Project notes:** the agent keeps a short `VENICE.md` in the project (what it is, how to run it, decisions, next steps), so a later session picks up where the last one stopped. See [Working in a project folder](#working-in-a-project-folder).
 - **Terminal:** runs PowerShell, PowerShell 7 or cmd commands, including background processes such as dev servers.
 - **Files:** reads, creates and edits files (edits are shown as diffs), and searches file names and contents.
 - **Web:** fetches web pages.
@@ -63,8 +65,25 @@ An uncensored model makes the model more willing. It does **not** make the app l
 - **Sessions:** saved history with automatic titles, token counts and a stop button.
 - **API balance:** your Venice balance is shown in the sidebar, with a button to open the top-up page.
 - **English or Indonesian interface:** switch in Settings; on first start the app follows your Windows language.
-- **Project instructions:** if the working folder has a `VENICE.md` or `AGENTS.md`, the agent reads it automatically.
-- **Resilient networking:** API calls go through Chromium's network stack, with up to 5 automatic retries on connection drops.
+- **Flexible layout:** drag the edges of the left and right columns to resize them, or hide them with Ctrl+B and Ctrl+Shift+B.
+- **Built-in updates:** the app tells you when a new version is out and installs it with one click. See [Updates](#updates).
+- **Resilient sessions:** up to 5 automatic retries on connection drops. If Venice refuses a damaged image or a history that is too long, the app repairs the history and repeats the request instead of leaving the chat stuck.
+
+## Working in a project folder
+
+Choose **Open project folder** (Ctrl+O), or click a project in the left column to start a new session there. At the start of every message the agent gets the folder's path, its top-level files, the current Git branch and the project's notes, so it knows where it is without being told.
+
+- **Files column (right):** browse the project and click a file to preview it. It refreshes by itself when the agent changes something.
+- **Mentions:** type `@` and part of a file name, then press Enter. Paths with spaces are written as `@"my folder/file.txt"`.
+- **Notes:** `VENICE.md`, `AGENTS.md` and `CLAUDE.md` in the project folder are read automatically. The agent also updates `VENICE.md` when it learns something worth keeping. You can edit the file yourself, or switch the note-taking off in Settings.
+
+Edits outside the project folder still need your approval in Manual and Auto mode.
+
+## Updates
+
+The app checks for a new version shortly after it starts and every few hours. When there is one, a green **Update** button appears at the top; click it to see what changed and to install. The app closes for a moment and opens again with your settings and sessions intact. If it is installed for all users, Windows asks for permission first.
+
+Update information is signed (Ed25519), and every download is checked against its SHA-256 before it is started, so a file that was changed on the way is refused. You can turn the automatic check off in Settings. Versions before 0.2.0 have no updater: install 0.2.0 by hand once.
 
 ## Permission modes
 
@@ -125,19 +144,20 @@ In Settings, set the API address to `http://127.0.0.1:8789/api/v1` and enter any
 ## Tests
 
 ```powershell
-npm test                 # 32 tests: tools, permissions, questions, attachments, agent loop, text mode, networking, Edge browser
+npm test                 # 39 tests: tools, permissions, attachments, projects, updates, agent loop, networking, Edge browser
 node test/e2e-ui.js      # launches the real app against the mock API and walks through the UI
 ```
 
 ## Project structure
 
 ```
-src/main/        Electron main process: window, IPC, settings and session storage
-src/core/        the agent: Venice API client, agent loop, prompt, permissions, attachments, text tool mode
+src/main/        Electron main process: window, IPC, settings and session storage, updates
+src/core/        the agent: Venice API client, agent loop, prompt, project folder, permissions, attachments
 src/core/tools/  tools: shell.js, files.js, web.js, browser.js, ask.js
 src/renderer/    the interface (plain HTML/CSS/JS, no build step)
 src/shared/      translations: i18n.js plus the English dictionaries (Indonesian strings are the keys)
 test/            mock API server, unit/integration tests, UI test
+scripts/         publish-update.js: signs and publishes a release for the updater
 docs/images/     screenshots and demo used in this README
 ```
 

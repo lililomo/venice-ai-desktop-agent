@@ -11,7 +11,8 @@
     <aside id="sidebar">
       <div class="brand drag"><span class="brand-logo" data-icon="logo"></span><span>Venice Agent</span></div>
       <button id="btn-new" class="btn-new" type="button"><span data-icon="plus"></span> Sesi baru <kbd>Ctrl+N</kbd></button>
-      <div class="side-label">Riwayat</div>
+      <button id="btn-open-project" class="btn-new btn-open" type="button" title="Pilih folder tempat agen bekerja"><span data-icon="folderOpen"></span> Buka folder proyek <kbd>Ctrl+O</kbd></button>
+      <div class="side-label">Proyek</div>
       <nav id="session-list"></nav>
       <div class="side-footer">
         <div id="balance" class="balance" hidden>
@@ -27,14 +28,17 @@
         <button id="btn-settings" class="side-btn" type="button"><span data-icon="settings"></span> Pengaturan</button>
       </div>
     </aside>
+    <div id="split-left" class="splitter" role="separator" aria-orientation="vertical" aria-label="Lebar kolom kiri" tabindex="0" title="Geser untuk mengatur lebar. Klik dua kali untuk mengembalikan."></div>
 
     <main id="main">
       <header id="topbar" class="drag">
+        <button id="toggle-sidebar" class="icon-btn no-drag" type="button" title="Sembunyikan atau tampilkan kolom kiri (Ctrl+B)"><span data-icon="panelLeft"></span></button>
         <div class="top-left">
           <div id="session-title" class="session-title no-drag" title="Klik dua kali untuk mengganti nama"></div>
           <button id="workdir-chip" class="chip no-drag" type="button" title="Buka folder di File Explorer"></button>
         </div>
         <div class="top-right no-drag">
+          <button id="update-pill" class="update-pill" type="button" hidden></button>
           <label class="perm-wrap" title="Seberapa bebas agen bertindak tanpa bertanya">
             <span data-icon="shield"></span>
             <select id="perm-mode">
@@ -43,15 +47,19 @@
               <option value="bypass">Bypass Permission</option>
             </select>
           </label>
+          <button id="toggle-files" class="icon-btn" type="button" title="Sembunyikan atau tampilkan file proyek (Ctrl+Shift+B)"><span data-icon="panelRight"></span></button>
         </div>
       </header>
 
+      <div id="workarea">
+      <div id="chat">
       <div id="banner" hidden></div>
       <section id="messages" aria-live="polite"></section>
 
       <footer id="composer">
         <div class="composer-box">
           <div id="drop-hint" class="drop-hint" hidden>Lepas file di sini untuk dilampirkan</div>
+          <div id="mention" class="mention" role="listbox" hidden></div>
           <div id="attachments" class="attachments" hidden></div>
           <textarea id="input" rows="1" placeholder="Minta agen melakukan sesuatu…" spellcheck="false"></textarea>
           <div class="composer-bar">
@@ -66,6 +74,17 @@
           </div>
         </div>
       </footer>
+      </div>
+      <div id="split-right" class="splitter" role="separator" aria-orientation="vertical" aria-label="Lebar kolom kanan" tabindex="0" title="Geser untuk mengatur lebar. Klik dua kali untuk mengembalikan."></div>
+      <aside id="files" aria-label="File proyek">
+        <div class="files-head">
+          <span id="files-title" class="files-title"></span>
+          <button id="files-refresh" class="icon-btn sm" type="button" title="Muat ulang daftar file"><span data-icon="refresh"></span></button>
+          <button id="files-explorer" class="icon-btn sm" type="button" title="Buka folder di File Explorer"><span data-icon="external"></span></button>
+        </div>
+        <div id="files-body" class="files-body"></div>
+      </aside>
+      </div>
     </main>
   </div>
 
@@ -200,13 +219,42 @@
           <span>Selalu disertakan untuk agen (misalnya gaya kerja, bahasa, aturan proyek)</span>
           <textarea id="set-instructions" rows="4" spellcheck="false"></textarea>
         </label>
-        <small class="muted" data-i18n-html>Tips: file <code>VENICE.md</code> atau <code>AGENTS.md</code> di folder kerja juga otomatis dibaca sebagai instruksi proyek.</small>
+        <label class="field check flat">
+          <input id="set-memory" type="checkbox">
+          <span>Agen mencatat ringkasan proyek di VENICE.md supaya sesi berikutnya bisa langsung melanjutkan</span>
+        </label>
+        <small class="muted" data-i18n-html>File <code>VENICE.md</code>, <code>AGENTS.md</code>, dan <code>CLAUDE.md</code> di folder proyek selalu dibaca otomatis di awal setiap pesan.</small>
+
+        <h3>Update aplikasi</h3>
+        <label class="field check flat">
+          <input id="set-autoupdate" type="checkbox">
+          <span>Periksa update secara otomatis</span>
+        </label>
+        <div class="row">
+          <button id="set-update-check" class="btn" type="button"><span data-icon="refresh"></span> Periksa update</button>
+          <span id="set-update-result" class="muted"></span>
+        </div>
       </form>
       <div class="modal-foot">
         <span id="app-info" class="muted tiny"></span>
         <span class="spacer"></span>
         <button class="btn ghost" type="button" data-close>Batal</button>
         <button id="settings-save" class="btn primary" type="button">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="update-modal" class="modal" hidden>
+    <div class="modal-card narrow" role="dialog" aria-labelledby="update-title">
+      <div class="modal-head">
+        <h2 id="update-title">Update Venice Agent</h2>
+        <button class="icon-btn" type="button" data-close title="Tutup"><span data-icon="x"></span></button>
+      </div>
+      <div id="update-body" class="modal-body"></div>
+      <div class="modal-foot">
+        <span class="spacer"></span>
+        <button class="btn ghost" type="button" data-close>Nanti</button>
+        <button id="update-go" class="btn primary" type="button"></button>
       </div>
     </div>
   </div>

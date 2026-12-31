@@ -1,7 +1,7 @@
 {
   "name": "venice-agent",
   "productName": "Venice Agent",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "description": "Desktop AI agent for Windows powered by the Venice.ai API: runs commands, edits files and drives a browser, with uncensored models such as DeepSeek V4.1 Flash Uncensored",
   "main": "src/main/main.js",
   "private": true,
@@ -9,7 +9,9 @@
   "scripts": {
     "start": "electron .",
     "test": "node test/run-tests.js",
-    "dist": "electron-builder --win portable nsis"
+    "dist": "electron-builder --win portable nsis",
+    "release:key": "node scripts/publish-update.js keygen",
+    "release:publish": "node scripts/publish-update.js publish"
   },
   "dependencies": {
     "fast-glob": "^3.3.3",
@@ -41,7 +43,11 @@
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "VeniceAgent-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "VeniceAgent-Portable-${version}.${ext}"
     }
   }
 }

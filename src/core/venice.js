@@ -32,6 +32,13 @@ function statusHint(status) {
   return Object.prototype.hasOwnProperty.call(hints, status) ? hints[status] : '';
 }
 
+/** The readable messages inside Venice's nested validation details ({ field: { _errors: [...] } }). */
+function detailMessages(details, out = []) {
+  if (typeof details === 'string') out.push(details);
+  else if (details && typeof details === 'object') for (const v of Object.values(details)) detailMessages(v, out);
+  return [...new Set(out.filter((m) => m && m.trim()))];
+}
+
 function errorFromResponse(status, bodyText) {
   let detail = '';
   try {
@@ -39,7 +46,11 @@ function errorFromResponse(status, bodyText) {
     if (typeof j.error === 'string') detail = j.error;
     else if (j.error && typeof j.error.message === 'string') detail = j.error.message;
     else if (typeof j.message === 'string') detail = j.message;
-    if (j.details) detail += ` ${JSON.stringify(j.details).slice(0, 600)}`;
+    // Validation details repeat the message as nested JSON: show them only when they add something.
+    if (j.details) {
+      const extra = detailMessages(j.details).filter((m) => !detail.includes(m));
+      if (extra.length) detail += ` ${extra.join(' ').slice(0, 600)}`;
+    }
   } catch {
     detail = (bodyText || '').slice(0, 600);
   }

@@ -37,6 +37,14 @@
     balanceAmount: $('#balance-amount'),
     balanceDetail: $('#balance-detail'),
     balanceRefresh: $('#balance-refresh'),
+    app: $('#app'),
+    filesTitle: $('#files-title'),
+    filesBody: $('#files-body'),
+    mention: $('#mention'),
+    updatePill: $('#update-pill'),
+    updateModal: $('#update-modal'),
+    updateBody: $('#update-body'),
+    updateGo: $('#update-go'),
   };
 
   const TOPUP_URL = 'https://venice.ai/settings/api';
@@ -100,6 +108,7 @@
     modelKb: -1,
     balance: null,
     balanceLoading: false,
+    update: null,
   };
 
   const itemNodes = new Map();
@@ -180,12 +189,21 @@
       renderBalance();
       return;
     }
+    if (ev.type === 'update') {
+      state.update = ev.update;
+      renderUpdate();
+      return;
+    }
     if (ev.type === 'run-state') {
       if (ev.running) state.running.add(ev.sessionId);
       else state.running.delete(ev.sessionId);
       updateComposer();
       renderSessionList();
-      if (!ev.running) refreshSessions();
+      if (!ev.running) {
+        refreshSessions();
+        refreshFilesSoon();
+        renderUpdate();
+      }
       return;
     }
     if (ev.type === 'session-meta') {
@@ -209,6 +227,7 @@
         if (it) {
           Object.assign(it, ev.changes);
           if (ev.changes.status && ev.changes.status !== 'running') it.live = '';
+          if (ev.changes.status === 'done' && /^(write_file|edit_file|run_command)$/.test(it.name)) refreshFilesSoon();
           markDirty(it.id);
         }
         break;
@@ -510,16 +529,12 @@
 
   function renderWelcome() {
     const draft = state.draftWorkdir;
-    const recents = [];
-    for (const s of state.sessions) {
-      if (s.workdir && s.workdir !== draft && !recents.includes(s.workdir)) recents.push(s.workdir);
-      if (recents.length >= 5) break;
-    }
+    const recents = projectGroups().filter((g) => !samePath(g.path, draft)).slice(0, 5).map((g) => g.path);
     return `<div class="welcome">
       <div class="welcome-logo">${I.logo}</div>
       <h1>${t('Apa yang ingin dikerjakan?')}</h1>
-      <p>${t('Agen bekerja di folder yang Anda pilih: menjalankan perintah, membaca dan mengedit file, serta memakai browser. Mode izin di kanan atas (Manual, Auto, Bypass) menentukan kapan agen meminta izin Anda.')}</p>
-      <div class="folder-pick">${I.folder}<span class="fp-path">${esc(draft || t('Belum ada folder kerja'))}</span>
+      <p>${t('Pilih folder proyek, lalu agen bekerja langsung di situ: membaca, membuat, dan mengedit file tanpa perlu diunggah. Ketik @ untuk menyebut sebuah file. Mode izin di kanan atas (Manual, Auto, Bypass) menentukan kapan agen meminta izin Anda.')}</p>
+      <div class="folder-pick">${I.folder}<span class="fp-path">${esc(draft || t('Belum ada folder proyek'))}</span>
         <button class="btn small" type="button" data-act="pick-folder">${draft ? t('Ganti…') : t('Pilih folder…')}</button></div>
       ${recents.length ? `<div class="recent">${recents.map((p) => `<button class="chip" type="button" data-act="recent" data-path="${esc(p)}" title="${esc(p)}">${I.folder}<span class="p">${esc(p)}</span></button>`).join('')}</div>` : '<div class="recent"></div>'}
       <div class="examples">${examples().map((ex) => `<button class="example" type="button" data-act="example" data-text="${esc(ex)}">${esc(ex)}</button>`).join('')}</div>
@@ -586,11 +601,7 @@
     } else if (act === 'pick-folder') {
       pickDraftFolder();
     } else if (act === 'recent') {
-      state.draftWorkdir = actEl.dataset.path;
-      api.setSettings({ lastWorkdir: state.draftWorkdir }).then((s) => (state.settings = s));
-      renderMessages();
-      renderTopbar();
-      els.input.focus();
+      switchProject(actEl.dataset.path);
     } else if (act === 'example') {
       els.input.value = actEl.dataset.text;
       autosize();
@@ -637,25 +648,112 @@
 
   /* ---------------- sidebar ---------------- */
 
-  function renderSessionList() {
-    const cur = state.current ? state.current.id : null;
-    if (!state.sessions.length) {
-      els.sessionList.innerHTML = `<div class="side-empty">${t('Belum ada sesi. Pilih folder kerja lalu kirim permintaan pertama Anda.')}</div>`;
-      return;
+  const pathKey = (p) => String(p || '').replace(/[\\/]+$/, '').toLowerCase();
+  const samePath = (a, b) => pathKey(a) === pathKey(b);
+  const currentWorkdir = () => (state.current ? state.current.workdir : state.draftWorkdir) || '';
+  const GROUP_LIMIT = 8;
+  const fullGroups = new Set(); // projects whose whole session list is shown
+
+  /** Opened folders plus the folders of all sessions, most recently used first. */
+  function projectGroups() {
+    const map = new Map();
+    const group = (p, at) => {
+      const key = pathKey(p);
+      if (!key) return null;
+      if (!map.has(key)) map.set(key, { key, path: p, at: 0, sessions: [] });
+      const g = map.get(key);
+      g.at = Math.max(g.at, at || 0);
+      return g;
+    };
+    for (const p of state.settings.projects || []) group(p.path, p.at);
+    for (const s of state.sessions) {
+      const g = group(s.workdir, s.updatedAt);
+      if (g) g.sessions.push(s);
     }
-    els.sessionList.innerHTML = state.sessions
-      .map((s) => {
-        const running = state.running.has(s.id);
-        return `<div class="s-item${s.id === cur ? ' active' : ''}" data-id="${esc(s.id)}" role="button" tabindex="0">
+    return [...map.values()].sort((a, b) => b.at - a.at);
+  }
+
+  function sessionRow(s, cur) {
+    const running = state.running.has(s.id);
+    return `<div class="s-item${s.id === cur ? ' active' : ''}" data-id="${esc(s.id)}" role="button" tabindex="0">
           <div class="s-title">${running ? '<span class="s-dot"></span>' : ''}<span class="t">${esc(displayTitle(s.title))}</span></div>
-          <div class="s-sub" title="${esc(s.workdir)}">${esc(basename(s.workdir))} · ${timeAgo(s.updatedAt)}</div>
+          <div class="s-sub">${timeAgo(s.updatedAt)}</div>
           <div class="s-actions"><button type="button" data-sact="rename" title="${t('Ganti nama')}">${I.pencil}</button><button type="button" data-sact="delete" title="${t('Hapus sesi')}">${I.trash}</button></div>
         </div>`;
+  }
+
+  function renderSessionList() {
+    const cur = state.current ? state.current.id : null;
+    const groups = projectGroups();
+    if (!groups.length) {
+      els.sessionList.innerHTML = `<div class="side-empty">${t('Belum ada proyek. Buka sebuah folder, lalu kirim permintaan pertama Anda.')}</div>`;
+      return;
+    }
+    const collapsed = new Set(state.settings.collapsedProjects || []);
+    const here = pathKey(currentWorkdir());
+    els.sessionList.innerHTML = groups
+      .map((g) => {
+        const open = !collapsed.has(g.key);
+        const all = fullGroups.has(g.key) || g.sessions.length <= GROUP_LIMIT + 1 || g.sessions.findIndex((s) => s.id === cur) >= GROUP_LIMIT;
+        const shown = all ? g.sessions : g.sessions.slice(0, GROUP_LIMIT);
+        let body = '';
+        if (open) {
+          body = shown.map((s) => sessionRow(s, cur)).join('') || `<div class="p-none">${t('Belum ada sesi')}</div>`;
+          if (!all) body += `<button class="p-more" type="button" data-pact="all">${t('Tampilkan semua ({n})', { n: g.sessions.length })}</button>`;
+        }
+        return `<div class="p-group${open ? ' open' : ''}" data-path="${esc(g.path)}" data-key="${esc(g.key)}">
+          <div class="p-head${g.key === here ? ' current' : ''}">
+            <button class="p-chev" type="button" data-pact="toggle" title="${open ? t('Ciutkan') : t('Bentangkan')}">${I.chevronRight}</button>
+            <button class="p-name" type="button" data-pact="open" title="${esc(g.path)}"><span class="p-ic">${I.folder}</span><span>${esc(basename(g.path))}</span></button>
+            ${g.sessions.length ? '' : `<button class="p-act" type="button" data-pact="remove" title="${t('Hapus dari daftar (file tidak dihapus)')}">${I.x}</button>`}
+            <button class="p-act" type="button" data-pact="new" title="${t('Sesi baru di proyek ini')}">${I.plus}</button>
+          </div>${body}</div>`;
       })
       .join('');
   }
 
+  async function projectAction(act, el) {
+    const { path, key } = el.closest('.p-group').dataset;
+    if (act === 'toggle') {
+      const set = new Set(state.settings.collapsedProjects || []);
+      if (!set.delete(key)) set.add(key);
+      state.settings.collapsedProjects = [...set];
+      renderSessionList();
+      api.setSettings({ collapsedProjects: [...set] });
+    } else if (act === 'all') {
+      fullGroups.add(key);
+      renderSessionList();
+    } else if (act === 'remove') {
+      state.settings = await api.removeProject(path);
+      if (!state.current && samePath(state.draftWorkdir, path)) state.draftWorkdir = '';
+      renderAll();
+    } else {
+      switchProject(path);
+    }
+  }
+
+  /** Starts a new session in a project folder. */
+  async function switchProject(path) {
+    const r = await api.openProject(path);
+    if (!r.ok) {
+      toast(r.error, true);
+      return;
+    }
+    state.settings = r.settings;
+    const key = pathKey(path);
+    if ((state.settings.collapsedProjects || []).includes(key)) {
+      state.settings.collapsedProjects = state.settings.collapsedProjects.filter((k) => k !== key);
+      api.setSettings({ collapsedProjects: state.settings.collapsedProjects });
+    }
+    newSession(path);
+  }
+
   els.sessionList.addEventListener('click', async (e) => {
+    const pact = e.target.closest('[data-pact]');
+    if (pact) {
+      projectAction(pact.dataset.pact, pact);
+      return;
+    }
     const row = e.target.closest('.s-item');
     if (!row) return;
     const id = row.dataset.id;
@@ -720,8 +818,8 @@
     const cur = state.current;
     els.title.textContent = cur ? displayTitle(cur.title) : t('Sesi baru');
     const wd = cur ? cur.workdir : state.draftWorkdir;
-    els.workdirChip.innerHTML = `${I.folder}<span class="p">${esc(wd || t('Pilih folder kerja'))}</span>`;
-    els.workdirChip.title = cur ? t('Buka folder di File Explorer') : t('Pilih folder kerja');
+    els.workdirChip.innerHTML = `${I.folder}<span class="p">${esc(wd ? basename(wd) : t('Buka folder proyek'))}</span>`;
+    els.workdirChip.title = cur ? `${wd}\n${t('Buka folder di File Explorer')}` : `${wd ? `${wd}\n` : ''}${t('Klik untuk memilih folder proyek lain')}`;
     const mode = normMode((cur && cur.permissionMode) || state.settings.permissionMode);
     els.permMode.value = mode;
     els.permMode.classList.toggle('auto', mode === 'auto');
@@ -1037,7 +1135,7 @@
     let s = state.current;
     if (!s) {
       if (!state.draftWorkdir) {
-        toast(t('Pilih folder kerja dulu.'));
+        toast(t('Pilih folder proyek dulu.'));
         pickDraftFolder();
         return;
       }
@@ -1080,8 +1178,14 @@
   }
 
   els.sendBtn.addEventListener('click', send);
-  els.input.addEventListener('input', autosize);
+  els.input.addEventListener('input', () => {
+    autosize();
+    updateMention();
+  });
+  els.input.addEventListener('click', updateMention);
+  els.input.addEventListener('blur', () => setTimeout(closeMention, 150));
   els.input.addEventListener('keydown', (e) => {
+    if (mentionKey(e)) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       if (isRunning()) {
@@ -1100,6 +1204,7 @@
     renderMessages();
     updateComposer();
     renderBanner();
+    syncFiles();
   }
 
   async function openSession(id) {
@@ -1117,24 +1222,21 @@
     els.input.focus();
   }
 
-  function newSession() {
+  /** An empty session in `workdir`, or in the project that is open now. */
+  function newSession(workdir) {
+    state.draftWorkdir = (typeof workdir === 'string' && workdir) || currentWorkdir() || state.settings.lastWorkdir || '';
     state.current = null;
-    state.draftWorkdir = state.draftWorkdir || state.settings.lastWorkdir || '';
     renderAll();
     els.input.focus();
   }
 
   async function pickDraftFolder() {
-    const p = await api.pickFolder(state.draftWorkdir || state.settings.lastWorkdir || '');
-    if (!p) return;
-    state.draftWorkdir = p;
-    state.settings.lastWorkdir = p;
-    if (!state.current) renderMessages();
-    renderTopbar();
-    els.input.focus();
+    const p = await api.pickFolder(currentWorkdir() || state.settings.lastWorkdir || '');
+    if (p) switchProject(p);
   }
 
-  $('#btn-new').addEventListener('click', newSession);
+  $('#btn-new').addEventListener('click', () => newSession());
+  $('#btn-open-project').addEventListener('click', pickDraftFolder);
 
   /* ---------------- models ---------------- */
 
@@ -1421,6 +1523,9 @@
     f('set-browser').value = s.browserChannel || 'msedge';
     f('set-browserpath').value = s.browserPath || '';
     f('set-instructions').value = s.customInstructions || '';
+    f('set-memory').checked = s.projectMemory !== false;
+    f('set-autoupdate').checked = s.autoUpdate !== false;
+    f('set-update-result').textContent = '';
     f('set-test-result').textContent = '';
     els.modal.hidden = false;
     setTimeout(() => (s.hasApiKey ? f('set-baseurl') : f('set-apikey')).focus(), 30);
@@ -1461,6 +1566,8 @@
       browserChannel: f('set-browser').value,
       browserPath: f('set-browserpath').value.trim(),
       customInstructions: f('set-instructions').value,
+      projectMemory: f('set-memory').checked,
+      autoUpdate: f('set-autoupdate').checked,
     };
     const key = f('set-apikey').value.trim();
     if (key) out.apiKey = key;
@@ -1554,11 +1661,429 @@
   });
   $('#btn-settings').addEventListener('click', openSettings);
 
+  /* ---------------- columns ---------------- */
+
+  const COLS = {
+    left: { css: '--side-w', off: 'side-off', width: 'sidebarWidth', hidden: 'sidebarHidden', base: 264, min: 190, max: 480 },
+    right: { css: '--files-w', off: 'files-off', width: 'filesWidth', hidden: 'filesHidden', base: 270, min: 190, max: 640 },
+  };
+  const CHAT_MIN = 420;
+
+  /** Applies the saved widths, shrinking the columns when the window is too narrow for them. */
+  function applyColumns() {
+    const w = {};
+    for (const [side, c] of Object.entries(COLS)) {
+      const hidden = !!state.settings[c.hidden];
+      els.app.classList.toggle(c.off, hidden);
+      w[side] = hidden ? 0 : Math.max(c.min, Math.min(c.max, Number(state.settings[c.width]) || c.base));
+    }
+    for (const side of ['right', 'left']) {
+      const over = w.left + w.right + CHAT_MIN - window.innerWidth;
+      if (over > 0 && w[side]) w[side] = Math.max(COLS[side].min, w[side] - over);
+    }
+    for (const [side, c] of Object.entries(COLS)) {
+      if (w[side]) els.app.style.setProperty(c.css, `${w[side]}px`);
+      const split = $(`#split-${side}`);
+      split.setAttribute('aria-valuenow', String(Math.round(w[side])));
+    }
+    return w;
+  }
+
+  function saveColumns(changes) {
+    Object.assign(state.settings, changes);
+    applyColumns();
+    api.setSettings(changes);
+  }
+
+  function toggleColumn(side) {
+    saveColumns({ [COLS[side].hidden]: !state.settings[COLS[side].hidden] });
+    if (side === 'right') syncFiles();
+  }
+
+  for (const [side, c] of Object.entries(COLS)) {
+    const split = $(`#split-${side}`);
+    const widthAt = (x) => (side === 'left' ? x : window.innerWidth - x);
+    split.addEventListener('pointerdown', (e) => {
+      if (e.button) return;
+      e.preventDefault();
+      split.setPointerCapture(e.pointerId);
+      split.classList.add('active');
+      document.body.classList.add('resizing');
+      const before = state.settings[c.width];
+      let last = widthAt(e.clientX);
+      const move = (ev) => {
+        last = widthAt(ev.clientX);
+        state.settings[c.width] = Math.max(c.min, Math.min(c.max, Math.round(last)));
+        applyColumns();
+      };
+      const up = () => {
+        split.removeEventListener('pointermove', move);
+        split.removeEventListener('pointerup', up);
+        split.removeEventListener('pointercancel', up);
+        split.classList.remove('active');
+        document.body.classList.remove('resizing');
+        // Dragged almost to the edge: hide the column and keep its earlier width.
+        if (last < c.min * 0.55) saveColumns({ [c.width]: before || 0, [c.hidden]: true });
+        else saveColumns({ [c.width]: state.settings[c.width] });
+      };
+      split.addEventListener('pointermove', move);
+      split.addEventListener('pointerup', up);
+      split.addEventListener('pointercancel', up);
+    });
+    split.addEventListener('dblclick', () => saveColumns({ [c.width]: 0 }));
+    split.addEventListener('keydown', (e) => {
+      const dir = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+      if (!dir) return;
+      e.preventDefault();
+      const now = applyColumns()[side];
+      saveColumns({ [c.width]: Math.max(c.min, Math.min(c.max, now + dir * 20 * (side === 'left' ? 1 : -1))) });
+    });
+  }
+  window.addEventListener('resize', applyColumns);
+  $('#toggle-sidebar').addEventListener('click', () => toggleColumn('left'));
+  $('#toggle-files').addEventListener('click', () => toggleColumn('right'));
+
+  /* ---------------- project files ---------------- */
+
+  const NOTE_FILES = ['VENICE.md', 'AGENTS.md', 'CLAUDE.md'];
+  const files = { root: '', dirs: new Map(), open: new Set(), preview: null, error: '', timer: 0, seq: 0 };
+
+  /** Shows the files of the current project; reloads them only when the project changed. */
+  function syncFiles() {
+    const root = currentWorkdir();
+    if (state.settings.filesHidden || samePath(root, files.root)) {
+      if (!root) renderFiles();
+      return;
+    }
+    Object.assign(files, { root, dirs: new Map(), open: new Set(), preview: null, error: '' });
+    els.filesBody.scrollTop = 0;
+    renderFiles();
+    loadFiles();
+  }
+
+  async function loadFiles() {
+    const { root } = files;
+    if (!root) return;
+    const seq = ++files.seq;
+    const rels = ['', ...files.open];
+    const results = await Promise.all(rels.map((rel) => api.listProjectDir(root, rel)));
+    if (seq !== files.seq || root !== files.root) return; // another project was opened meanwhile
+    const dirs = new Map();
+    results.forEach((r, i) => (r.ok ? dirs.set(rels[i], r) : files.open.delete(rels[i])));
+    files.error = results[0].ok ? '' : results[0].error;
+    const same = JSON.stringify([...dirs]) === JSON.stringify([...files.dirs]);
+    files.dirs = dirs;
+    if (!same || files.error) renderFiles();
+  }
+
+  /** After the agent changed something: one reload for a burst of changes. */
+  function refreshFilesSoon() {
+    clearTimeout(files.timer);
+    files.timer = setTimeout(() => {
+      if (state.settings.filesHidden) return;
+      loadFiles();
+      if (files.preview) openPreview(files.preview.rel, true);
+    }, 500);
+  }
+
+  function fileRows(rel, depth) {
+    const dir = files.dirs.get(rel);
+    if (!dir) return '';
+    let html = dir.entries
+      .map((e) => {
+        const open = e.dir && files.open.has(e.rel);
+        const note = !depth && NOTE_FILES.includes(e.name);
+        const icon = e.dir ? (open ? I.folderOpen : I.folder) : note ? I.note : /\.(png|jpe?g|gif|webp|bmp|svg|ico)$/i.test(e.name) ? I.image : I.file;
+        return `<div class="f-row${e.dir ? ' dir' : ''}${open ? ' open' : ''}${note ? ' note' : ''}" style="--d:${depth}" data-rel="${esc(e.rel)}" data-dir="${e.dir ? 1 : ''}" role="treeitem" tabindex="0" title="${esc(e.rel)}"><span class="f-chev">${e.dir ? I.chevronRight : ''}</span><span class="f-ic">${icon}</span><span class="f-name">${esc(e.name)}</span><button class="f-at" type="button" data-fact="mention" title="${t('Sebut di chat')}">${I.at}</button></div>${open ? fileRows(e.rel, depth + 1) : ''}`;
+      })
+      .join('');
+    if (dir.more) html += `<div class="f-msg">${t('+{n} lainnya', { n: dir.more })}</div>`;
+    return html;
+  }
+
+  function renderFiles() {
+    els.filesTitle.textContent = files.root ? basename(files.root) : t('File proyek');
+    els.filesTitle.title = files.root;
+    if (!files.root) {
+      els.filesBody.innerHTML = `<div class="f-msg">${t('Buka folder proyek untuk melihat file-nya di sini.')}</div>`;
+      return;
+    }
+    if (files.preview) {
+      renderPreview();
+      return;
+    }
+    const top = files.dirs.get('');
+    if (files.error) {
+      els.filesBody.innerHTML = `<div class="f-msg">${esc(files.error)}</div>`;
+      return;
+    }
+    if (!top) return;
+    const hasNotes = top.entries.some((e) => NOTE_FILES.includes(e.name));
+    els.filesBody.innerHTML =
+      (hasNotes || !top.entries.length ? '' : `<button class="f-note-new" type="button" data-fact="make-notes">${I.note}<span>${t('Buat catatan proyek (VENICE.md)')}</span></button>`) +
+      (fileRows('', 0) || `<div class="f-msg">${t('Folder ini masih kosong.')}</div>`);
+  }
+
+  async function openPreview(rel, refresh = false) {
+    const { root } = files;
+    const r = await api.previewProjectFile(root, rel);
+    if (root !== files.root || (refresh && (!files.preview || files.preview.rel !== rel))) return;
+    if (!r.ok) {
+      files.preview = null;
+      if (!refresh) toast(t('File tidak bisa dibuka: {error}', { error: r.error }), true);
+      renderFiles();
+      return;
+    }
+    if (refresh && files.preview.text === r.text && files.preview.size === r.size) return;
+    files.preview = r;
+    const top = els.filesBody.scrollTop;
+    renderFiles();
+    els.filesBody.scrollTop = refresh ? top : 0;
+  }
+
+  function renderPreview() {
+    const p = files.preview;
+    let body;
+    if (p.kind === 'image') body = `<img class="f-img" src="${p.dataUrl}" alt="${esc(p.rel)}">`;
+    else if (p.kind === 'text') body = /\.(md|markdown)$/i.test(p.rel) ? `<div class="md f-md">${MD.render(p.text)}</div>` : `<pre class="f-text">${esc(p.text)}</pre>`;
+    else body = `<div class="f-msg">${p.damaged ? t('Gambar ini rusak dan tidak bisa ditampilkan.') : t('File ini tidak bisa ditampilkan di sini ({size}).', { size: fmtBytes(p.size) || '0 B' })}</div>`;
+    if (p.truncated) body += `<div class="f-msg">${t('Hanya bagian awal yang ditampilkan.')}</div>`;
+    els.filesBody.innerHTML = `<div class="f-prev-head"><button class="icon-btn sm" type="button" data-fact="back" title="${t('Kembali ke daftar file')}">${I.arrowLeft}</button><span class="f-name" title="${esc(p.rel)}">${esc(basename(p.rel))}</span><button class="icon-btn sm" type="button" data-fact="mention" title="${t('Sebut di chat')}">${I.at}</button><button class="icon-btn sm" type="button" data-fact="external" title="${t('Buka dengan aplikasi bawaan')}">${I.external}</button></div>${body}`;
+  }
+
+  async function toggleDir(rel) {
+    if (files.open.has(rel)) {
+      for (const o of [...files.open]) if (o === rel || o.startsWith(`${rel}/`)) files.open.delete(o);
+      renderFiles();
+      return;
+    }
+    const { root } = files;
+    const r = await api.listProjectDir(root, rel);
+    if (root !== files.root) return;
+    if (!r.ok) {
+      toast(r.error, true);
+      return;
+    }
+    files.dirs.set(rel, r);
+    files.open.add(rel);
+    renderFiles();
+  }
+
+  const mentionText = (rel) => (/\s/.test(rel) ? `@"${rel}"` : `@${rel}`);
+
+  /** Puts @file into the message, at the cursor. */
+  function insertMention(rel) {
+    const i = els.input;
+    const before = i.value.slice(0, i.selectionStart);
+    const gap = before && !/\s$/.test(before) ? ' ' : '';
+    i.setRangeText(`${gap}${mentionText(rel)} `, i.selectionStart, i.selectionEnd, 'end');
+    autosize();
+    i.focus();
+  }
+
+  els.filesBody.addEventListener('click', (e) => {
+    const link = e.target.closest('a[href]');
+    if (link) {
+      e.preventDefault();
+      if (/^https?:/i.test(link.getAttribute('href'))) api.openExternal(link.getAttribute('href'));
+      return;
+    }
+    const copy = e.target.closest('.copy-btn');
+    if (copy) {
+      navigator.clipboard.writeText(copy.closest('.code-block').querySelector('code').textContent);
+      copy.textContent = t('Tersalin');
+      return;
+    }
+    const row = e.target.closest('.f-row');
+    const act = e.target.closest('[data-fact]');
+    if (act) {
+      const kind = act.dataset.fact;
+      if (kind === 'mention') insertMention(row ? row.dataset.rel : files.preview.rel);
+      else if (kind === 'external') api.openPath(files.preview.path);
+      else if (kind === 'back') {
+        files.preview = null;
+        renderFiles();
+      } else if (kind === 'make-notes') {
+        if (els.input.value.trim()) {
+          toast(t('Kirim atau kosongkan dulu pesan yang sedang ditulis.'));
+          return;
+        }
+        els.input.value = t('Pelajari folder proyek ini, lalu tulis VENICE.md: proyek ini tentang apa, cara menjalankan dan mengujinya, file dan keputusan penting, status sekarang, dan langkah berikutnya.');
+        autosize();
+        els.input.focus();
+      }
+      return;
+    }
+    if (!row) return;
+    if (row.dataset.dir) toggleDir(row.dataset.rel);
+    else openPreview(row.dataset.rel);
+  });
+  els.filesBody.addEventListener('keydown', (e) => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('f-row')) {
+      e.preventDefault();
+      e.target.click();
+    }
+  });
+  $('#files-refresh').addEventListener('click', () => {
+    loadFiles();
+    if (files.preview) openPreview(files.preview.rel, true);
+  });
+  $('#files-explorer').addEventListener('click', () => files.root && api.openPath(files.root));
+  window.addEventListener('focus', refreshFilesSoon);
+
+  /* ---------------- @file in the message ---------------- */
+
+  const mention = { items: [], kb: 0, start: 0, seq: 0 };
+
+  function closeMention() {
+    mention.seq++;
+    mention.items = [];
+    els.mention.hidden = true;
+  }
+
+  async function updateMention() {
+    const i = els.input;
+    const m = i.selectionStart === i.selectionEnd && /(?:^|\s)@([^\s@"]*)$/.exec(i.value.slice(0, i.selectionStart));
+    const root = currentWorkdir();
+    if (!m || !root) {
+      closeMention();
+      return;
+    }
+    const seq = ++mention.seq;
+    const start = i.selectionStart - m[1].length - 1;
+    const found = await api.searchProjectFiles(root, m[1]);
+    if (seq !== mention.seq) return;
+    Object.assign(mention, { items: found, kb: 0, start });
+    renderMention();
+  }
+
+  function renderMention() {
+    els.mention.hidden = !mention.items.length;
+    els.mention.innerHTML = mention.items
+      .map((rel, n) => {
+        const cut = rel.lastIndexOf('/');
+        return `<button class="mn-row${n === mention.kb ? ' kb' : ''}" type="button" role="option" data-n="${n}"><span>${esc(rel.slice(cut + 1))}</span><span class="mn-dir">${esc(cut > 0 ? rel.slice(0, cut) : '')}</span></button>`;
+      })
+      .join('');
+    const row = els.mention.querySelector('.kb');
+    if (row) row.scrollIntoView({ block: 'nearest' });
+  }
+
+  function pickMention(n) {
+    const rel = mention.items[n];
+    if (!rel) return;
+    els.input.setRangeText(`${mentionText(rel)} `, mention.start, els.input.selectionStart, 'end');
+    closeMention();
+    autosize();
+    els.input.focus();
+  }
+
+  /** Keys for the open file list. Returns true when the key was used. */
+  function mentionKey(e) {
+    if (els.mention.hidden || !mention.items.length) return false;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      mention.kb = (mention.kb + (e.key === 'ArrowDown' ? 1 : -1) + mention.items.length) % mention.items.length;
+      renderMention();
+    } else if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') pickMention(mention.kb);
+    else if (e.key === 'Escape') closeMention();
+    else return false;
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  }
+  els.mention.addEventListener('mousedown', (e) => {
+    const row = e.target.closest('.mn-row');
+    if (!row) return;
+    e.preventDefault();
+    pickMention(Number(row.dataset.n));
+  });
+
+  /* ---------------- updates ---------------- */
+
+  let installAfterDownload = false;
+
+  function renderUpdate() {
+    const u = state.update;
+    if (!u) return;
+    const has = ['available', 'downloading', 'ready'].includes(u.status);
+    els.updatePill.hidden = !has;
+    if (has) {
+      const pct = u.size ? Math.min(100, Math.floor((u.received / u.size) * 100)) : 0;
+      els.updatePill.innerHTML = `${I.update}<span>${u.status === 'downloading' ? t('Mengunduh {pct}%', { pct }) : t('Update {v}', { v: esc(u.latest) })}</span>`;
+      els.updatePill.title = t('Versi {v} tersedia. Klik untuk memperbarui.', { v: u.latest });
+      renderUpdateModal(u, pct);
+    } else els.updateModal.hidden = true;
+    const out = f('set-update-result');
+    if (out.dataset.asked) {
+      const text = {
+        checking: t('Memeriksa…'),
+        current: t('Sudah versi terbaru ({v}).', { v: u.version }),
+        error: u.error,
+        available: t('Versi {v} tersedia. Klik untuk memperbarui.', { v: u.latest }),
+      };
+      out.textContent = text[u.status] || '';
+      out.className = u.status === 'error' ? 'bad' : u.status === 'checking' ? 'muted' : 'ok';
+    }
+    if (u.status === 'ready' && installAfterDownload && !state.running.size) {
+      installAfterDownload = false;
+      installUpdate();
+    }
+  }
+
+  function renderUpdateModal(u, pct) {
+    const notes = window.I18n.getLang() === 'en' ? u.notesEn : u.notes;
+    let status = '';
+    if (u.status === 'downloading') status = `<div class="up-bar"><i style="width:${pct}%"></i></div><div class="muted tiny">${fmtBytes(u.received) || '0 B'} / ${fmtBytes(u.size)}</div>`;
+    else if (u.status === 'ready' && state.running.size) status = `<div class="up-ver">${t('Agen masih bekerja')}</div><div class="muted">${t('Update sudah diunduh dan dipasang begitu agen selesai. Anda juga bisa memasangnya sekarang; pekerjaan agen akan dihentikan.')}</div>`;
+    if (u.error) status += `<div class="bad">${esc(u.error)}</div>`;
+    els.updateBody.innerHTML = `<div class="up-ver">${esc(u.version)} → ${esc(u.latest)}</div>
+      ${notes ? `<div class="up-notes">${esc(notes)}</div>` : ''}${status}
+      <div class="muted tiny">${u.portable ? t('Aplikasi menutup sebentar lalu terbuka lagi. Pengaturan dan sesi tetap tersimpan.') : t('Aplikasi menutup sebentar lalu terbuka lagi. Jika Windows meminta izin, klik Yes. Pengaturan dan sesi tetap tersimpan.')}</div>`;
+    els.updateGo.disabled = u.status === 'downloading' || !u.supported;
+    els.updateGo.textContent = u.status === 'downloading' ? t('Mengunduh…') : u.status === 'ready' ? t('Pasang sekarang') : t('Perbarui ({size})', { size: fmtBytes(u.size) });
+  }
+
+  async function installUpdate() {
+    toast(t('Memasang update…'));
+    const r = await api.installUpdate();
+    if (!r.ok) toast(r.error, true);
+  }
+
+  els.updatePill.addEventListener('click', () => (els.updateModal.hidden = false));
+  els.updateGo.addEventListener('click', () => {
+    if (state.update.status === 'ready') installUpdate();
+    else {
+      installAfterDownload = true;
+      api.downloadUpdate();
+    }
+  });
+  els.updateModal.addEventListener('click', (e) => {
+    if (e.target === els.updateModal || e.target.closest('[data-close]')) els.updateModal.hidden = true;
+  });
+  f('set-update-check').addEventListener('click', () => {
+    f('set-update-result').dataset.asked = '1';
+    api.checkUpdate();
+  });
+  f('set-update-result').addEventListener('click', () => {
+    if (els.updatePill.hidden) return;
+    els.modal.hidden = true;
+    els.updateModal.hidden = false;
+  });
+
   /* ---------------- keyboard ---------------- */
 
   document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'b') {
+      e.preventDefault();
+      toggleColumn(e.shiftKey ? 'right' : 'left');
+    }
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'o') {
+      e.preventDefault();
+      pickDraftFolder();
+    }
     if (e.key === 'Escape') {
       if (!els.popover.hidden) closeModelPicker();
+      else if (!els.updateModal.hidden) els.updateModal.hidden = true;
       else if (!els.modal.hidden) els.modal.hidden = true;
     }
     if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'n') {
@@ -1579,6 +2104,7 @@
     translateDom();
     fillIcons();
     state.draftWorkdir = state.settings.lastWorkdir || '';
+    applyColumns();
     await refreshSessions();
     renderAll();
     els.input.focus();
@@ -1588,6 +2114,14 @@
     }
     api.appInfo().then((info) => {
       $('#app-info').textContent = t('Versi {v} · data: {dir}', { v: info.version, dir: info.userData });
+      if (state.settings.lastVersion !== info.version) {
+        if (state.settings.lastVersion) toast(t('Venice Agent diperbarui ke versi {v}.', { v: info.version }));
+        api.setSettings({ lastVersion: info.version });
+      }
+    });
+    api.updateState().then((u) => {
+      state.update = u;
+      renderUpdate();
     });
     setInterval(() => {
       if (!document.querySelector('.s-rename')) renderSessionList();
